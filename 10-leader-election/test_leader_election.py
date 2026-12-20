@@ -50,6 +50,32 @@ class ElectionTest(unittest.TestCase):
         self.assertNotEqual(new, old)
         self.assertGreater(new_term, old_term)
 
+    def test_a_restarted_follower_leaves_the_healthy_leader_alone(self) -> None:
+        # Regression for #195: it came back with the deadline from before its crash, long past,
+        # and started an election at once in 907 of 1,000 clusters.
+        for seed in range(100):
+            nodes = cluster(seed=seed)
+            nodes.run_until_leader(5000)
+            (leader, term), = nodes.leaders()
+            follower = (leader + 1) % 5
+            nodes.nodes[follower].alive = False
+            for _ in range(100):
+                nodes.tick()
+            nodes.restart(follower)
+            for _ in range(100):
+                nodes.tick()
+            self.assertEqual(nodes.leaders(), [(leader, term)], f"seed {seed}")
+
+    def test_a_crashed_leader_restarts_as_a_follower_and_keeps_its_vote(self) -> None:
+        nodes = cluster()
+        nodes.run_until_leader(2000)
+        (old, term), = nodes.leaders()
+        nodes.nodes[old].alive = False
+        nodes.restart(old)
+        node = nodes.nodes[old]
+        self.assertEqual((node.alive, node.role), (True, Role.FOLLOWER))
+        self.assertEqual((node.term, node.voted_for), (term, old))  # can't vote again this term
+
     def test_a_minority_side_cannot_elect_a_leader(self) -> None:
         nodes = cluster()
         nodes.run_until_leader(2000)
@@ -86,6 +112,26 @@ class ElectionTest(unittest.TestCase):
         self.assertEqual(len(new), 1)
         self.assertGreater(new[0][1], old_term)
 
+    def test_majority_leader_stays_in_its_term_when_partition_heals(self) -> None:
+        for seed in range(200):
+            with self.subTest(seed=seed):
+                nodes = cluster(seed=seed)
+                self.assertIsNotNone(nodes.run_until_leader(2000))
+                (old, old_term), = nodes.leaders()
+                nodes.partition({old})
+                for _ in range(200):
+                    nodes.tick()
+                    if len(nodes.leaders()) == 2:
+                        break
+                (new_leader,) = [leader for leader in nodes.leaders() if leader[0] != old]
+                self.assertGreater(new_leader[1], old_term)
+
+                nodes.heal()
+                for _ in range(40):
+                    nodes.tick()
+                    self.assertIn(new_leader, nodes.leaders())
+                self.assertEqual(nodes.leaders(), [new_leader])
+
     def test_a_new_partition_replaces_the_old_one(self) -> None:
         nodes = cluster()
         nodes.partition({0, 1}, {2, 3, 4})
@@ -120,6 +166,19 @@ class ElectionTest(unittest.TestCase):
     def test_a_single_node_elects_itself(self) -> None:
         nodes = cluster(size=1)
         self.assertIsNotNone(nodes.run_until_leader(1000))
+
+    def test_invalid_timing_and_size_are_rejected(self) -> None:
+        for size in (True, 2.5):
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                Cluster(size, random.Random(1))
+        for kwargs in ({"heartbeat_ms": 0}, {"heartbeat_ms": float("nan")},
+                       {"timeout_ms": (150, float("inf"))}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                Cluster(5, random.Random(1), **kwargs)
+        nodes = Cluster(5, random.Random(1))
+        for step in (-1, float("nan"), float("inf"), True):
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                nodes.tick(step)
 
     def test_bad_configuration_raises(self) -> None:
         for kwargs in ({"timeout_ms": (0, 10)}, {"timeout_ms": (300, 150)},

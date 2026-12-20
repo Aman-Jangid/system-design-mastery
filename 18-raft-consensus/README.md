@@ -42,6 +42,7 @@ All in [raft.py](raft.py). It **extends chapter 10's `Cluster` by importing it**
 
 ```bash
 python demo.py
+python demo.py --seed 7    # a different random run
 python -m unittest
 ```
 
@@ -64,20 +65,20 @@ SIMULATION: 5 nodes in one process, 10 ms ticks, seeded crashes and partitions
       after catching up: n4:x=1,x=2,y=7,z=5
       z=9 was never committed, so no client was ever told it succeeded
 
-[3/4] Partition: old leader n2 + n0 (2 of 5) vs the other 3
-      n2 accepted writes at indexes [5, 6] but its commit index stayed at 4: no majority
+[3/4] Partition: old leader n3 + n0 (2 of 5) vs the other 3
+      n3 accepted writes at indexes [5, 6] but its commit index stayed at 4: no majority
       the majority elected n4 and committed 'set w=100'.
-      After healing, n2 discarded its 2 uncommitted writes;
+      After healing, n3 discarded its 2 uncommitted writes;
       every node applied the same 5 commands: True
 
 [4/4] 200 chaos runs: 600 ticks each of random crashes, restarts, partitions and writes
       Unsafe run = two nodes applied different commands at the same log position.
       vote rule                                  unsafe runs
       Raft: candidate's log must be current                0
-      ignore the logs when voting                        190
+      ignore the logs when voting                        143
 
 RESULT: committed writes survived a leader crash and a partition. In 200 chaos runs Raft's
-        voting rule allowed 0 safety violations; without it, 190 runs ended with nodes
+        voting rule allowed 0 safety violations; without it, 143 runs ended with nodes
         disagreeing about what had been committed.
 ```
 <!-- demo-output:end -->
@@ -87,7 +88,7 @@ What each part shows:
 1. **Normal replication.** Three writes reached all five logs and were committed and applied everywhere.
 2. **A leader dies holding an uncommitted write.** `z=9` was in one log only, so it was never committed and no client was told it succeeded. The new leader's `z=5` replaced it when the old leader came back.
 3. **A partition.** The cut-off leader accepted two writes but could never commit them (2 of 5 isn't a majority). After healing, they were discarded and every node agreed.
-4. **The chaos test.** 200 runs of random crashes, restarts, partitions and writes. With Raft's voting rule, no run ever had two nodes apply different commands at the same position. Without it, 190 of 200 did: a node with a stale log won an election and overwrote committed writes.
+4. **The chaos test.** 200 runs of random crashes, restarts, partitions and writes. With Raft's voting rule, no run ever had two nodes apply different commands at the same position. Without it, 143 of 200 did: a node with a stale log won an election and overwrote committed writes.
 
 ## Predict, then run
 
@@ -109,9 +110,9 @@ Change one line in [demo.py](demo.py), write down what you expect, then run it. 
 
    <!-- predict: RUNS, STEPS = 200, 600 => RUNS, STEPS = 200, 100 -->
    ```text
-   ignore the logs when voting                         40
+   ignore the logs when voting                         20
    ```
-   40 unsafe runs instead of 190. Longer runs give crashes, restarts and partitions more chances to line up badly. Correct Raft stays at 0 either way: its safety doesn't depend on luck, only the broken rule's failure rate does.
+   20 unsafe runs instead of 143. Longer runs give crashes, restarts and partitions more chances to line up badly. Correct Raft stays at 0 either way: its safety doesn't depend on luck, only the broken rule's failure rate does.
    </details>
 
 ## Trade-offs

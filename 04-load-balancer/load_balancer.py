@@ -35,8 +35,8 @@ class Backend:
     passed_checks: int = 0  # consecutive
 
     def __post_init__(self) -> None:
-        if self.weight < 1:
-            raise ValueError(f"{self.name}: weight must be >= 1, got {self.weight}")
+        if not isinstance(self.weight, int) or isinstance(self.weight, bool) or self.weight < 1:
+            raise ValueError(f"{self.name}: weight must be an int >= 1, got {self.weight!r}")
 
 
 class Strategy(Protocol):
@@ -61,11 +61,22 @@ class LeastConnections:
     """Pick the backend with the fewest requests in flight, relative to its weight.
 
     A slow backend finishes requests slowly, so its count stays high and it gets fewer new
-    ones. It adapts to speed without ever measuring speed.
+    ones. It adapts to speed without ever measuring speed. Tied backends take turns.
     """
 
+    def __init__(self) -> None:
+        self._turn = 0
+        self._last_picked: dict[str, int] = {}
+
     def choose(self, backends: list[Backend]) -> Backend:
-        return min(backends, key=lambda backend: backend.active / backend.weight)
+        # Prefer the longest waiting backend only when load is tied.
+        def rank(backend: Backend) -> tuple[float, int]:
+            return backend.active / backend.weight, self._last_picked.get(backend.name, -1)
+
+        winner = min(backends, key=rank)
+        self._last_picked[winner.name] = self._turn
+        self._turn += 1
+        return winner
 
 
 class SmoothWeightedRoundRobin:
@@ -92,8 +103,10 @@ class LoadBalancer:
         names = [backend.name for backend in backends]
         if len(set(names)) != len(names):
             raise ValueError(f"backend names must be unique: {names}")
-        if unhealthy_after < 1 or healthy_after < 1:
-            raise ValueError("thresholds must be >= 1")
+        for label, value in (("unhealthy_after", unhealthy_after),
+                             ("healthy_after", healthy_after)):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"{label} must be an int >= 1, got {value!r}")
         self.backends = backends
         self.strategy = strategy
         self.unhealthy_after = unhealthy_after

@@ -28,10 +28,10 @@ If the worker crashes before acking, the timeout runs out and the message become
 
 All in [message_queue.py](message_queue.py):
 
-- [`receive`](message_queue.py#L68-L87): finds the oldest visible message, bumps its receive count, sets `visible_at = now + timeout`, and issues a new receipt. That makes every earlier receipt stale. It returns a *copy*, so a consumer can't edit the queue's record by accident.
-- [Lines 74-79](message_queue.py#L76-L81): the dead-letter move, checked *before* handing the message out again.
-- [`delete`](message_queue.py#L89-L101): succeeds only with the latest receipt. A late ack still works if nobody else has taken the message since, which avoids a pointless duplicate.
-- [`Topic.publish`](message_queue.py#L120-L124): one ID, many copies, so consumers in different queues can trace the same event.
+- [`receive`](message_queue.py#L83-L102): finds the oldest visible message, bumps its receive count, sets `visible_at = now + timeout`, and issues a new receipt. That makes every earlier receipt stale. It returns a *copy*, so a consumer can't edit the queue's record by accident.
+- [Lines 91-96](message_queue.py#L91-L96): the dead-letter move, checked *before* handing the message out again.
+- [`delete`](message_queue.py#L104-L116): succeeds only with the latest receipt. A late ack still works if nobody else has taken the message since, which avoids a pointless duplicate.
+- [`Topic.publish`](message_queue.py#L135-L143): one ID, many copies, so consumers in different queues can trace the same event.
 
 ## Run it
 
@@ -57,8 +57,8 @@ SIMULATION: in-memory queues, simulated workers and a simulated clock
 [2/3] Billing worker A takes all 3 at t=0 (timeout 30 s), charges them,
       acks only the first, then crashes
       t=31: the other 2 became visible again. Worker B takes them:
-        orders-2  receive #2  receipt r4
-        orders-3  receive #2  receipt r5
+        orders.t2  receive #2  receipt r4
+        orders.t3  receive #2  receipt r5
       t=40: worker A comes back and acks with its old receipt r2: rejected
             (B owns that message now; A must not delete it out from under B)
       Without an idempotency check: 2 cards charged twice. With one: 0.

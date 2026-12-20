@@ -34,6 +34,19 @@ class EstimateTest(unittest.TestCase):
         self.assertEqual(round_to_one_digit(0.042), 0.04)
         self.assertEqual(round_to_one_digit(7), 7)
 
+    def test_halves_round_up(self) -> None:
+        for value in range(1_500, 9_000, 1_000):
+            with self.subTest(value=value):
+                self.assertEqual(round_to_one_digit(value), value + 500)
+        self.assertEqual(round_to_one_digit(0.15), 0.2)
+        self.assertEqual(round_to_one_digit(0.149), 0.1)
+
+    def test_rough_estimate_rounds_retention_and_peak_factor(self) -> None:
+        inputs = Assumptions(1e6, 10, 500, retention_years=2.6, peak_factor=2.6)
+        rounded = Assumptions(1e6, 10, 500, retention_years=3, peak_factor=3)
+        self.assertEqual(estimate(inputs, rough=True), estimate(rounded, rough=True))
+        self.assertNotEqual(estimate(inputs), estimate(rounded))
+
     def test_the_rough_estimate_stays_within_the_right_order_of_magnitude(self) -> None:
         exact, rough = estimate(SHORTENER), estimate(SHORTENER, rough=True)
         for name in ("writes_per_second", "reads_per_second", "peak_reads_per_second",
@@ -43,11 +56,13 @@ class EstimateTest(unittest.TestCase):
                 self.assertTrue(0.5 < ratio < 2, ratio)
 
     def test_assumptions_must_be_positive(self) -> None:
-        for bad in ({"writes_per_day": 0}, {"bytes_per_record": -1}, {"peak_factor": 0}):
+        nan, inf = float("nan"), float("inf")
+        for bad in ({"writes_per_day": 0}, {"bytes_per_record": -1}, {"peak_factor": 0},
+                    {"reads_per_write": nan}, {"writes_per_day": inf}, {"retention_years": True}):
             values = {"writes_per_day": 1e6, "reads_per_write": 10, "bytes_per_record": 100,
                       "retention_years": 1, **bad}
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                estimate(Assumptions(**values))
+                estimate(Assumptions(**values))  # type: ignore[arg-type]
 
 
 class QueueTest(unittest.TestCase):
@@ -92,9 +107,13 @@ class QueueTest(unittest.TestCase):
         self.assertLess(pool.average_latency * 3, single.average_latency)
 
     def test_bad_queue_settings_are_rejected(self) -> None:
-        for args in ((0, 0.01, 1, 10), (10, 0, 1, 10), (10, 0.01, 0, 10), (10, 0.01, 1, 0)):
+        nan, inf = float("nan"), float("inf")
+        for args in ((0, 0.01, 1, 10), (10, 0, 1, 10), (10, 0.01, 0, 10), (10, 0.01, 1, 0),
+                     (10, 0.01, 1, 1), (nan, 0.01, 1, 10), (10, inf, 1, 10), (True, 0.01, 1, 10),
+                     (10, 0.01, 1.5, 10), (10, 0.01, True, 10), (10, 0.01, 1, 2.5),
+                     (10, 0.01, 1, True)):
             with self.subTest(args=args), self.assertRaises(ValueError):
-                simulate_servers(*args, random.Random(0))
+                simulate_servers(*args, random.Random(0))  # type: ignore[arg-type]
 
 
 class PlanningTest(unittest.TestCase):

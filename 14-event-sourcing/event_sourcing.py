@@ -20,8 +20,9 @@ Terms used below:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass(frozen=True)  # frozen: an event, once written, never changes
@@ -50,8 +51,8 @@ class EventStore:
         # replay breaks that stream for good. So check it BEFORE it becomes a fact.
         if kind not in self.kinds:
             raise ValueError(f"unknown event kind {kind!r}, expected one of {sorted(self.kinds)}")
-        if amount < 0:  # the kind says which way the money moves; the amount says how much
-            raise ValueError(f"amount must be >= 0, got {amount}")
+        if isinstance(amount, bool) or not math.isfinite(amount) or amount < 0:
+            raise ValueError(f"amount must be a finite number >= 0, got {amount!r}")
         events = self._streams.setdefault(stream, [])
         if expected_version is not None and len(events) != expected_version:
             raise ConcurrencyError(f"{stream}: expected version {expected_version}, "
@@ -104,8 +105,10 @@ class Account:
 
     def withdraw(self, store: EventStore, stream: str, amount: int) -> Event:
         """A command: check the rules against current state, then record the decision."""
-        if amount <= 0:
-            raise ValueError(f"amount must be positive, got {amount}")
+        if not self.is_open:  # the store accepts any stream: the account rules live here
+            raise ValueError(f"account {stream!r} is not open, so nothing can be withdrawn")
+        if isinstance(amount, bool) or not math.isfinite(amount) or amount <= 0:
+            raise ValueError(f"amount must be a finite positive number, got {amount!r}")
         if amount > self.balance:
             raise ValueError(f"insufficient funds: balance {self.balance}, asked {amount}")
         return store.append(stream, "Withdrew", amount, expected_version=self.version)
@@ -115,14 +118,19 @@ class SnapshotStore:
     """Saved Account states. A cache: deleting every snapshot loses nothing but speed."""
 
     def __init__(self, every: int) -> None:
-        if every < 1:
-            raise ValueError(f"every must be >= 1, got {every}")
+        if not isinstance(every, int) or isinstance(every, bool) or every < 1:
+            raise ValueError(f"every must be a whole number >= 1, got {every!r}")
         self.every = every
         self._latest: dict[str, Account] = {}
 
     def maybe_save(self, stream: str, account: Account) -> None:
-        if account.version % self.every == 0:
+        # A batch can skip over an exact multiple of the interval.
+        saved = self._latest.get(stream)
+        last_version = saved.version if saved is not None else 0
+        if account.version - last_version >= self.every:
             self._latest[stream] = Account(account.balance, account.is_open, account.version)
 
     def latest(self, stream: str) -> Account | None:
-        return self._latest.get(stream)
+        # A caller may apply more events without changing the saved snapshot.
+        saved = self._latest.get(stream)
+        return replace(saved) if saved is not None else None

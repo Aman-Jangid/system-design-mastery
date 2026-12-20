@@ -27,14 +27,17 @@ Now two questions have no obvious answer. Does a tap count toward the minute it 
 All in [stream.py](stream.py):
 
 - [`Event` and `Result`](stream.py#L31-L43): an event carries both clocks; a result says whether it's a first answer or an `update`.
-- [`WindowedCount.process`](stream.py#L67-L87): put the event in its window (by event time or processing time), drop it if its window's state is gone ([line 77](stream.py#L77)), publish a correction if the window already fired ([line 81](stream.py#L81)), then move the watermark ([line 84](stream.py#L84)). A whole-number window size uses plain float arithmetic, which is exact for it; a fractional size like 0.1 uses exact fractions ([lines 70-74](stream.py#L70-L74)), because in floats `0.3 % 0.1` is 0.0999... and an event at 0.3 would land in the window starting at 0.2.
-- [`_fire`](stream.py#L94-L105): publish every window the watermark has passed ([line 99](stream.py#L99)), and free state once allowed lateness has expired ([line 103](stream.py#L103)).
-- [`flush`](stream.py#L89-L92): for a finite input, set the watermark to infinity and fire everything.
+- [`WindowedCount.process`](stream.py#L77-L106): put the event in its window (by event time or processing time), drop it if its window's state is gone ([line 91](stream.py#L91)), publish a correction if the window already fired ([line 95](stream.py#L95)), then move the watermark ([lines 97-103](stream.py#L97-L103)). A fractional delay uses exact decimal subtraction so `0.3 - 0.1` reaches `0.2` and the window can publish on time. A whole-number window size uses plain float arithmetic, which is exact for it; a fractional size like 0.1 uses exact fractions ([lines 84-88](stream.py#L84-L88)), because in floats `0.3 % 0.1` is 0.0999... and an event at 0.3 would land in the window starting at 0.2.
+- [`_fire`](stream.py#L113-L123): publish every window the watermark has passed ([line 117](stream.py#L117)), and free state once allowed lateness has expired ([line 121](stream.py#L121)). Window ends come from [`_end`](stream.py#L125-L131), which adds a fractional size exactly too: in floats `0.2 + 0.1` is 0.30000000000000004, so window [0.2, 0.3) would not fire when the watermark reached 0.3.
+- [`flush`](stream.py#L108-L111): for a finite input, set the watermark to infinity and fire everything.
+
+Set `max_ahead` in seconds to reject device timestamps too far ahead of arrival time. Rejected events increment `rejected` without moving the watermark. The default is `None` (no limit), and it has no effect when counting by processing time.
 
 ## Run it
 
 ```bash
 python demo.py
+python demo.py --seed 7    # a different random run
 python -m unittest
 ```
 

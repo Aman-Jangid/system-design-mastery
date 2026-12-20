@@ -3,15 +3,18 @@
 SIMULATION: five nodes in one process, a network that is a lookup table (so a "partition" is
 two groups that can't see each other), and time advanced in 10 ms ticks. Random timeouts come
 from a seeded generator, so the output is the same on every run.
+Pass --seed N to see a different run, such as `python demo.py --seed 7`.
 """
 
 from __future__ import annotations
 
+import argparse
 import random
 
 from leader_election import Cluster
 
 SIZE = 5
+SEED = 0  # the run shown in the README; --seed N adds N to every seed below
 
 
 def describe(cluster: Cluster) -> str:
@@ -19,10 +22,11 @@ def describe(cluster: Cluster) -> str:
     return ", ".join(f"node {node} (term {term})" for node, term in leaders) or "none"
 
 
-def split_vote_trial(timeout_ms: tuple[float, float], trials: int) -> tuple[int, float]:
+def split_vote_trial(timeout_ms: tuple[float, float], trials: int,
+                     seed: int = SEED) -> tuple[int, float]:
     """How many of `trials` fresh clusters fail to elect anyone within 2 s, and the average
     time to a leader among those that succeed."""
-    rng = random.Random(7)
+    rng = random.Random(7 + seed)
     failed, times = 0, []
     for _ in range(trials):
         took = Cluster(SIZE, rng, timeout_ms=timeout_ms).run_until_leader(limit_ms=2000)
@@ -33,12 +37,12 @@ def split_vote_trial(timeout_ms: tuple[float, float], trials: int) -> tuple[int,
     return failed, (sum(times) / len(times) if times else float("nan"))
 
 
-def main() -> None:
+def main(seed: int = SEED) -> None:
     print(f"SIMULATION: {SIZE} nodes in memory, 10 ms ticks, heartbeats every 50 ms, "
           "election timeout 150-300 ms")
     print()
 
-    cluster = Cluster(SIZE, random.Random(42))
+    cluster = Cluster(SIZE, random.Random(42 + seed))
     took = cluster.run_until_leader(limit_ms=2000)
     first_id, first_term = cluster.leaders()[0]
     print(f"[1/4] Start-up: leader after {took:.0f} ms -> {describe(cluster)}")
@@ -51,7 +55,7 @@ def main() -> None:
     second_id, _ = cluster.leaders()[0]
     print(f"[2/4] Node {first_id} crashes at t={crash_at:.0f} ms. New leader {took:.0f} ms later "
           f"-> {describe(cluster)}")
-    cluster.nodes[first_id].alive = True  # it restarts as a follower and catches up
+    cluster.restart(first_id)  # it restarts as a follower and catches up
     for _ in range(30):
         cluster.tick()
     print()
@@ -80,8 +84,8 @@ def main() -> None:
     print()
 
     trials = 100
-    fixed_failed, _ = split_vote_trial((150, 150), trials)
-    random_failed, random_avg = split_vote_trial((150, 300), trials)
+    fixed_failed, _ = split_vote_trial((150, 150), trials, seed)
+    random_failed, random_avg = split_vote_trial((150, 300), trials, seed)
     print(f"[4/4] {trials} fresh clusters each: can they elect anyone within 2 s?")
     print(f"      {'election timeout':<22}{'no leader':>10}{'avg time to leader':>20}")
     print(f"      {'fixed 150 ms':<22}{fixed_failed:>10}{'-':>20}")
@@ -98,4 +102,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(
+        description="Leader election, a crash, a partition and split votes.")
+    parser.add_argument("--seed", type=int, default=SEED,
+                        help=f"number added to every seed the demo uses (default {SEED})")
+    main(parser.parse_args().seed)

@@ -55,29 +55,44 @@ class Queue:
         self.max_receives = max_receives
         self.dead_letter = dead_letter
         self._clock = clock
-        self._messages: list[Message] = []  # oldest first
+        self._messages: dict[str, Message] = {}  # insertion order keeps the oldest first
         self._ids = itertools.count(1)
         self._receipts = itertools.count(1)
 
     def send(self, body: str, message_id: str | None = None) -> str:
         # A caller may pass its own id (a Topic does, so every copy shares one id).
-        message = Message(id=message_id or f"{self.name}-{next(self._ids)}", body=body)
-        self._messages.append(message)
-        return message.id
+        if not message_id:
+            while True:
+                message_id = f"{self.name}-{next(self._ids)}"
+                if message_id not in self._messages:
+                    break
+        elif message_id in self._messages:
+            raise ValueError(f"message id already in queue: {message_id}")
+        self._messages[message_id] = Message(id=message_id, body=body)
+        return message_id
+
+    def _park(self, message: Message) -> None:
+        """Take in a message another queue gave up on. Unlike send, never refuses: queues on one
+        Topic hold copies with the same id, and may share this queue as their dead-letter queue.
+        Refusing the second copy would leave it stuck at the front of its own queue."""
+        key = message.id
+        while key in self._messages:
+            key += "+"  # only the dict key changes; the message keeps its id, for tracing
+        self._messages[key] = Message(id=message.id, body=message.body)
 
     def receive(self) -> Message | None:
         """Hand out the oldest visible message and hide it for `visibility_timeout` seconds."""
         now = self._clock()
         # A linear scan keeps this readable. Real queues keep visible messages in their own
         # structure so receive doesn't touch hidden ones.
-        for message in list(self._messages):
+        for key, message in list(self._messages.items()):
             if message.visible_at > now:
                 continue  # someone else is working on it
             if self.max_receives is not None and message.receive_count >= self.max_receives:
                 # It has failed max_receives times already: park it instead of retrying forever.
                 assert self.dead_letter is not None  # guaranteed by __init__
-                self._messages.remove(message)
-                self.dead_letter.send(message.body, message.id)
+                del self._messages[key]
+                self.dead_letter._park(message)
                 continue
             message.receive_count += 1
             message.visible_at = now + self.visibility_timeout
@@ -92,11 +107,11 @@ class Queue:
         must not remove it."""
         if not receipt:
             return False
-        for message in self._messages:
+        for key, message in self._messages.items():
             # Only the LATEST receipt counts. A late consumer may still ack if nobody else has
             # taken the message since; once it's handed out again, the old receipt is dead.
             if message.receipt == receipt:
-                self._messages.remove(message)
+                del self._messages[key]
                 return True
         return False
 
@@ -118,7 +133,11 @@ class Topic:
         self._subscribers.append(queue)
 
     def publish(self, body: str) -> str:
-        message_id = f"{self.name}-{next(self._ids)}"
+        # ".tN" never ends in the queue-generated "-N"; a caller may still supply it explicitly.
+        while True:
+            message_id = f"{self.name}.t{next(self._ids)}"
+            if all(message_id not in queue._messages for queue in self._subscribers):
+                break
         for queue in self._subscribers:
             queue.send(body, message_id)
         return message_id

@@ -37,6 +37,9 @@ Consistent hashing with virtual nodes. For replicas, walk the ring and skip posi
 **Durable writes.** ([chapter 11](../11-write-ahead-log/))
 Append the write to a log and fsync it before acknowledging. On a crash, replay the log. Know the torn-write case: in the chapter 11 demo, a half-written last record was cut off safely, while damage mid-log stopped start-up instead of deleting 6 good records.
 
+**The storage engine on each node.** ([chapter 27](../27-database-indexes/))
+Memory table plus sorted files is an LSM tree. Say why you chose it over a B-tree: keys arrive in random order, and a B-tree must read and rewrite the one page each key belongs to. In the chapter 27 demo, 50,000 random inserts cost a B-tree 34,106 page writes and an LSM tree 1,460. The price is background merging (compaction), slower range scans, and several files to check per read, which is the next point.
+
 **Fast reads that miss.** ([chapter 08](../08-bloom-filter/))
 A read may have to check several files on disk. A Bloom filter per file answers "definitely not here" for most of them: in the chapter 08 demo, 23.4 KB ruled out 99% of missing keys with zero false negatives.
 

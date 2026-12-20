@@ -15,8 +15,8 @@
 <text class="l a6" x="24" y="184" fill="#ECE8E1">[2/3] Billing worker A takes all 3 at t=0 (timeout 30 s), charges them,</text>
 <text class="l a7" x="24" y="202" fill="#ECE8E1">      acks only the first, then crashes</text>
 <text class="l a8" x="24" y="220" fill="#ECE8E1">      t=31: the other 2 became visible again. Worker B takes them:</text>
-<text class="l a9" x="24" y="238" fill="#ECE8E1">        orders-2  receive #2  receipt r4</text>
-<text class="l a10" x="24" y="256" fill="#ECE8E1">        orders-3  receive #2  receipt r5</text>
+<text class="l a9" x="24" y="238" fill="#ECE8E1">        orders.t2  receive #2  receipt r4</text>
+<text class="l a10" x="24" y="256" fill="#ECE8E1">        orders.t3  receive #2  receipt r5</text>
 <text class="l a11" x="24" y="274" fill="#ECE8E1">      t=40: worker A comes back and acks with its old receipt r2: rejected</text>
 <text class="l a12" x="24" y="292" fill="#ECE8E1">            (B owns that message now; A must not delete it out from under B)</text>
 <text class="l a13" x="24" y="310" fill="#ECE8E1">      Without an idempotency check: 2 cards charged twice. With one: 0.</text>

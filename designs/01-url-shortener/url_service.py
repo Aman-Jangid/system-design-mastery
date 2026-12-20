@@ -19,6 +19,7 @@ Terms used below:
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 from typing import Callable
@@ -31,7 +32,7 @@ for chapter in ("01-rate-limiter", "02-lru-cache", "03-consistent-hashing", "05-
 from consistent_hashing import HashRing, modulo_node  # noqa: E402
 from lru_cache import LRUCache  # noqa: E402
 from rate_limiter import TokenBucket  # noqa: E402
-from url_shortener import RandomCodes  # noqa: E402
+from url_shortener import RandomCodes, is_web_url  # noqa: E402
 
 
 class RateLimited(Exception):
@@ -88,10 +89,15 @@ class URLService:
     def __init__(self, cache: CacheCluster, codes: RandomCodes, burst: int,
                  rate_per_second: float, clock: Callable[[], float],
                  sweep_every: int = 1000) -> None:
-        if burst < 1:
-            raise ValueError(f"burst must be >= 1, got {burst}")
-        if rate_per_second <= 0:
-            raise ValueError(f"rate_per_second must be > 0, got {rate_per_second}")
+        if isinstance(burst, bool) or not isinstance(burst, int) or burst < 1:
+            raise ValueError(f"burst must be an int >= 1, got {burst!r}")
+        if (isinstance(rate_per_second, bool) or not math.isfinite(rate_per_second)
+                or rate_per_second <= 0):
+            raise ValueError(
+                f"rate_per_second must be a finite number > 0, got {rate_per_second!r}"
+            )
+        if isinstance(sweep_every, bool) or not isinstance(sweep_every, int) or sweep_every < 1:
+            raise ValueError(f"sweep_every must be an int >= 1, got {sweep_every!r}")
         self.cache = cache
         self.codes = codes
         self._burst, self._rate, self._clock = burst, rate_per_second, clock
@@ -137,8 +143,7 @@ class URLService:
 
     def shorten(self, client: str, url: str) -> str:
         self._admit(client)
-        if not url.startswith(("http://", "https://")):
-            # Chapter 05's rule: never let the shortener disguise a javascript: or data: link.
+        if not is_web_url(url):  # chapter 05's rule: no javascript: or data: links
             raise ValueError(f"only http(s) URLs can be shortened: {url!r}")
         code = self.codes.next_code(self._database)
         self._database[code] = url

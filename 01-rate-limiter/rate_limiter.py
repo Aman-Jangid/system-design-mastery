@@ -16,10 +16,15 @@ Terms used below:
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Callable
 
 Clock = Callable[[], float]
+
+# How far under one token still counts as one. The rounding error grows with the clock's value and
+# the rate: 1e-9 is too small after days of uptime, 1e-6 holds for months at 1,000 tokens a second.
+_TOKEN_TOLERANCE = 1e-6
 
 
 class TokenBucket:
@@ -30,12 +35,11 @@ class TokenBucket:
     """
 
     def __init__(self, capacity: int, refill_rate: float, clock: Clock = time.monotonic) -> None:
-        # `not x >= 1` / `not x > 0`, not `x < 1` / `x <= 0`: NaN fails every comparison, so it
-        # would slip through the plain form and poison the limiter (nan tokens, nan refills).
-        if not capacity >= 1:
-            raise ValueError(f"capacity must be >= 1, got {capacity}")
-        if not refill_rate > 0:
-            raise ValueError(f"refill_rate must be > 0, got {refill_rate}")
+        # Booleans are integers in Python, but not meaningful request counts.
+        if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity < 1:
+            raise ValueError(f"capacity must be an integer >= 1, got {capacity}")
+        if not math.isfinite(refill_rate) or refill_rate <= 0:
+            raise ValueError(f"refill_rate must be finite and > 0, got {refill_rate}")
         self.capacity = capacity
         self.refill_rate = refill_rate
         self._clock = clock
@@ -55,8 +59,11 @@ class TokenBucket:
     def allow(self) -> bool:
         """Spend one token if one is available. Returns True if the request is allowed."""
         self._refill()
-        if self._tokens >= 1:
-            self._tokens -= 1
+        # Float rounding can leave a client that waited exactly `retry_after()` a hair under one
+        # token (e.g. 0.999999999999996), so accept that as a whole token. max(0, ...) keeps the
+        # balance from going negative; each accepted request forgives at most 1e-6 of a token.
+        if self._tokens >= 1 - _TOKEN_TOLERANCE:
+            self._tokens = max(0.0, self._tokens - 1)
             return True
         return False
 
@@ -67,8 +74,10 @@ class TokenBucket:
         waits the right amount instead of retrying in a tight loop.
         """
         self._refill()
-        missing = 1 - self._tokens
-        return max(0.0, missing / self.refill_rate)
+        # Same threshold as allow(): if allow() would accept now, the wait is 0.
+        if self._tokens >= 1 - _TOKEN_TOLERANCE:
+            return 0.0
+        return (1 - self._tokens) / self.refill_rate
 
 
 class SlidingWindowCounter:
@@ -80,10 +89,10 @@ class SlidingWindowCounter:
     """
 
     def __init__(self, limit: int, window_seconds: float, clock: Clock = time.monotonic) -> None:
-        if not limit >= 1:
-            raise ValueError(f"limit must be >= 1, got {limit}")
-        if not window_seconds > 0:
-            raise ValueError(f"window_seconds must be > 0, got {window_seconds}")
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError(f"limit must be an integer >= 1, got {limit}")
+        if not math.isfinite(window_seconds) or window_seconds <= 0:
+            raise ValueError(f"window_seconds must be finite and > 0, got {window_seconds}")
         self.limit = limit
         self.window_seconds = window_seconds
         self._clock = clock

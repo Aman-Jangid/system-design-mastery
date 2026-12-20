@@ -108,6 +108,9 @@ class HashRing:
         two neighbouring virtual nodes of the same server could both "hold a copy", and losing
         that one machine would lose every copy.
         """
+        # bool is a subclass of int, so True would quietly mean 1 replica.
+        if not isinstance(count, int) or isinstance(count, bool):
+            raise ValueError(f"replica count must be a whole number, got {count!r}")
         if count < 1:
             raise ValueError("replica count must be at least 1")
         if count > len(self._weights):

@@ -22,6 +22,7 @@ Terms used below:
 from __future__ import annotations
 
 import bisect
+import math
 import random
 from dataclasses import dataclass, field
 
@@ -33,6 +34,14 @@ class Replica:
     name: str
     delay_ms: tuple[float, float]  # each entry takes a random time in this range to arrive
     arrivals: list[float] = field(default_factory=list)  # arrival time of entry LSN = index+1
+
+    def __post_init__(self) -> None:
+        pair = self.delay_ms
+        if (not isinstance(pair, (tuple, list)) or len(pair) != 2
+                or any(isinstance(x, bool) or not isinstance(x, (int, float))
+                       or not math.isfinite(x) for x in pair)
+                or not 0 <= pair[0] <= pair[1]):
+            raise ValueError(f"delay_ms must be two numbers with 0 <= low <= high, got {pair!r}")
 
     def lsn_at(self, time_ms: float) -> int:
         """How many entries this replica has received by `time_ms`."""

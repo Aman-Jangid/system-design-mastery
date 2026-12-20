@@ -94,6 +94,25 @@ class AccountTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             account.withdraw(store, "a", 0)
 
+    def test_non_finite_and_bool_amounts_raise_value_error(self) -> None:
+        store = EventStore()
+        account = opened_with(store, "a", 100)
+        for bad in (float("nan"), float("inf"), float("-inf"), True, False):
+            with self.subTest(amount=bad):
+                with self.assertRaises(ValueError):
+                    store.append("a", "Deposited", bad, expected_version=2)  # type: ignore
+                with self.assertRaises(ValueError):
+                    account.withdraw(store, "a", bad)  # type: ignore
+        self.assertEqual(Account.load(store, "a").balance, 100)
+
+    def test_an_account_that_was_never_opened_cannot_withdraw(self) -> None:
+        store = EventStore()
+        store.append("ghost", "Deposited", 50, expected_version=0)  # no "Opened" event
+        account = Account.load(store, "ghost")
+        with self.assertRaises(ValueError):
+            account.withdraw(store, "ghost", 20)
+        self.assertEqual([e.kind for e in store.read("ghost")], ["Deposited"])
+
     def test_two_decisions_on_the_same_version_cannot_both_be_written(self) -> None:
         store = EventStore()
         first = opened_with(store, "a", 70)
@@ -105,6 +124,27 @@ class AccountTest(unittest.TestCase):
 
 
 class SnapshotTest(unittest.TestCase):
+    def test_editing_a_loaded_snapshot_does_not_change_replay(self) -> None:
+        store, snapshots = EventStore(), SnapshotStore(every=2)
+        self.assertIsNone(snapshots.latest("a"))
+        snapshots.maybe_save("a", opened_with(store, "a", 100))
+        account = snapshots.latest("a")
+        self.assertIsNotNone(account)
+        account.balance = 0
+        restored = Account.load(store, "a", snapshot=snapshots.latest("a"))
+        self.assertEqual(restored, Account.load(store, "a"))
+        self.assertEqual(restored.events_applied, 0)
+
+    def test_applying_an_event_does_not_advance_the_saved_snapshot(self) -> None:
+        store, snapshots = EventStore(), SnapshotStore(every=2)
+        original = opened_with(store, "a", 100)
+        snapshots.maybe_save("a", original)
+        account = snapshots.latest("a")
+        self.assertIsNotNone(account)
+        account.apply(store.append("a", "Deposited", 25, expected_version=2))
+        self.assertEqual(account, Account.load(store, "a"))
+        self.assertEqual(snapshots.latest("a"), original)
+
     def test_loading_from_a_snapshot_gives_the_same_state_with_less_replay(self) -> None:
         store, snapshots = EventStore(), SnapshotStore(every=10)
         live = opened_with(store, "a")
@@ -115,6 +155,26 @@ class SnapshotTest(unittest.TestCase):
         fast = Account.load(store, "a", snapshot=snapshots.latest("a"))
         self.assertEqual(full, fast)  # same balance, open flag and version
         self.assertEqual((full.events_applied, fast.events_applied), (26, 6))
+
+    def test_saving_after_batches_counts_from_the_last_snapshot(self) -> None:
+        store, snapshots = EventStore(), SnapshotStore(every=10)
+        live = opened_with(store, "a")
+        replays = []
+        for _ in range(23):
+            live.apply(store.append("a", "Deposited", 2, expected_version=live.version))
+            if live.version % 3 == 0:
+                snapshots.maybe_save("a", live)
+                restored = Account.load(store, "a", snapshot=snapshots.latest("a"))
+                self.assertEqual(restored, live)
+                replays.append(restored.events_applied)
+        self.assertEqual(replays, [3, 6, 9, 0, 3, 6, 9, 0])
+
+    def test_an_older_account_cannot_replace_a_newer_snapshot(self) -> None:
+        store, snapshots = EventStore(), SnapshotStore(every=10)
+        latest = opened_with(store, "a", *range(1, 20))
+        snapshots.maybe_save("a", latest)
+        snapshots.maybe_save("a", Account.load(store, "a", upto_version=10))
+        self.assertEqual(snapshots.latest("a"), latest)
 
     def test_loading_at_a_version_with_a_snapshot(self) -> None:
         store, snapshots = EventStore(), SnapshotStore(every=3)
@@ -133,8 +193,10 @@ class SnapshotTest(unittest.TestCase):
                 self.assertEqual(actual.events_applied, events_applied)
 
     def test_bad_interval_raises(self) -> None:
-        with self.assertRaises(ValueError):
-            SnapshotStore(every=0)
+        for bad in (0, -1, 1.5, float("nan"), float("inf"), True, False):
+            with self.subTest(every=bad):
+                with self.assertRaises(ValueError):
+                    SnapshotStore(every=bad)  # type: ignore
 
     def test_negative_after_version_raises(self) -> None:
         store = EventStore()

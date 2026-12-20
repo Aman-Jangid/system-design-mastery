@@ -33,10 +33,22 @@ class Windows(unittest.TestCase):
         results = feed(counter, at(1.0), at(1.49), at(1.5)) + counter.flush(9.0)
         self.assertEqual([(r.window_start, r.total) for r in results], [(1.0, 2), (1.5, 1)])
 
+    def test_fractional_window_fires_when_the_watermark_reaches_its_end(self) -> None:
+        # In floats 0.2 + 0.1 is 0.30000000000000004, so window [0.2, 0.3) did not fire at 0.3.
+        counter = WindowedCount(0.1)
+        self.assertEqual(feed(counter, at(0.2)), [])
+        self.assertEqual(feed(counter, at(0.3)), [Result(0.2, 1, 0.3, update=False)])
+
     def test_rejects_bad_configuration(self) -> None:
+        nan, inf = float("nan"), float("inf")
         for bad in ({"size": 0}, {"size": 60, "max_delay": -1},
-                    {"size": 60, "allowed_lateness": -1}):
-            with self.assertRaises(ValueError):
+                    {"size": 60, "allowed_lateness": -1},
+                    {"size": nan}, {"size": inf}, {"size": True},
+                    {"size": 60, "max_delay": nan}, {"size": 60, "max_delay": inf},
+                    {"size": 60, "max_delay": True},
+                    {"size": 60, "allowed_lateness": nan}, {"size": 60, "allowed_lateness": inf},
+                    {"size": 60, "allowed_lateness": True}):
+            with self.subTest(**bad), self.assertRaises(ValueError):
                 WindowedCount(**bad)  # type: ignore[arg-type]
 
     def test_flush_fires_every_open_window(self) -> None:
@@ -52,11 +64,34 @@ class Watermarks(unittest.TestCase):
         self.assertEqual(feed(counter, at(30), at(64)), [])  # watermark 59: not yet
         self.assertEqual([r.total for r in feed(counter, at(65))], [1])  # watermark 60
 
+    def test_fractional_max_delay_publishes_at_the_window_end(self) -> None:
+        counter = WindowedCount(0.1, max_delay=0.1)
+        self.assertEqual(feed(counter, at(0.1), at(0.29)), [])
+        self.assertEqual(feed(counter, at(0.3)), [Result(0.1, 1, 0.3, update=False)])
+        self.assertEqual(counter.watermark, 0.2)
+        self.assertEqual(feed(counter, at(0.15, arrival_time=0.31)), [])
+        self.assertEqual(counter.watermark, 0.2)
+        self.assertEqual(counter.dropped, 1)
+
     def test_out_of_order_within_max_delay_is_counted_in_the_first_result(self) -> None:
         counter = WindowedCount(60, max_delay=10)
         results = feed(counter, at(58), at(62), at(55, arrival_time=63), at(71))
         self.assertEqual(results[0].total, 2)
         self.assertFalse(results[0].update)
+
+    def test_rejects_far_future_timestamps_without_moving_watermark(self) -> None:
+        counter = WindowedCount(60, max_ahead=5)
+        feed(counter, at(10), at(4_000_000_000, 25), at(34, 30))
+        self.assertEqual((counter.watermark, counter.rejected), (34, 1))
+        feed(counter, *(at(t) for t in range(35, 330)))
+        self.assertEqual(counter.dropped, 0)
+        with self.assertRaises(ValueError):
+            WindowedCount(60, max_ahead=float("nan"))
+
+    def test_processing_time_ignores_the_device_clock_limit(self) -> None:
+        counter = WindowedCount(60, use_event_time=False, max_ahead=5)
+        feed(counter, at(4_000_000_000, 25))
+        self.assertEqual((counter.rejected, counter.totals), (0, {0: 1}))
 
     def test_watermark_never_goes_backwards(self) -> None:
         counter = WindowedCount(60, max_delay=5)
@@ -76,6 +111,14 @@ class Lateness(unittest.TestCase):
         feed(counter, at(10), at(95))  # watermark 95 >= 60 + 30: window 0 freed
         self.assertNotIn(0, counter.totals)
         self.assertEqual(feed(counter, at(5, arrival_time=96)), [])
+        self.assertEqual(counter.dropped, 1)
+
+    def test_fractional_lateness_frees_state_when_the_watermark_reaches_it(self) -> None:
+        # In floats 0.2 + 0.1 + 0.3 is 0.6000000000000001, so window 0.2 outlived its lateness.
+        counter = WindowedCount(0.1, allowed_lateness=0.3)
+        feed(counter, at(0.2), at(0.6))
+        self.assertNotIn(0.2, counter.totals)
+        self.assertEqual(feed(counter, at(0.25, arrival_time=0.61)), [])
         self.assertEqual(counter.dropped, 1)
 
     def test_no_lateness_means_late_events_are_dropped(self) -> None:

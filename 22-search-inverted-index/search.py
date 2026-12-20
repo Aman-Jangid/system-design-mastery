@@ -25,14 +25,29 @@ from __future__ import annotations
 
 import bisect
 import math
+import operator
 import re
+import unicodedata
 from collections import Counter
 
 STOP_WORDS = {"a", "an", "and", "the", "for", "of", "with", "in", "on", "to", "is"}
 
 
+def _normalize(text: str) -> str:
+    # Preserve accents, but match composed and decomposed spellings equally.
+    return unicodedata.normalize("NFC", text.casefold())
+
+
 def tokenize(text: str) -> list[str]:
-    return [word for word in re.findall(r"[a-z0-9]+", text.lower()) if word not in STOP_WORDS]
+    # Hindi, Arabic and Thai write some vowels as combining marks, which `\W` counts as
+    # punctuation. Keep them, or "हिन्दी" falls apart into single letters.
+    spaced = re.sub(r"[\W_]", lambda match: match[0] if _is_mark(match[0]) else " ",
+                    _normalize(text))
+    return [word for word in re.findall(r"[^\W_]\S*", spaced) if word not in STOP_WORDS]
+
+
+def _is_mark(character: str) -> bool:
+    return unicodedata.category(character).startswith("M")
 
 
 class InvertedIndex:
@@ -59,6 +74,7 @@ class InvertedIndex:
 
     def search_all(self, query: str) -> list[int]:
         """Documents containing EVERY query word, by intersecting sorted postings lists."""
+        self.examined = 0
         lists = sorted((self.postings.get(w, []) for w in set(tokenize(query))), key=len)
         if not lists:
             return []
@@ -98,6 +114,7 @@ class InvertedIndex:
     def bm25(self, query: str, k1: float = 1.2, b: float = 0.75, top: int = 10) -> list[
             tuple[int, float]]:
         """Top documents for the query, scored with BM25 (any query word may match)."""
+        top = _result_limit(top)
         total = len(self.lengths)
         average = sum(self.lengths.values()) / total if total else 0
         scores: dict[int, float] = {}
@@ -115,12 +132,22 @@ class InvertedIndex:
 
     def complete(self, prefix: str, top: int = 5) -> list[tuple[str, int]]:
         """Words starting with `prefix`, most documents first. Binary search, not a scan."""
+        top = _result_limit(top)
         if self._vocabulary is None:
             self._vocabulary = sorted(self.postings)
-        prefix = prefix.lower()  # the index holds tokenized (lowercase) words
+        prefix = _normalize(prefix)  # use the same normalization as indexed words
         start = bisect.bisect_left(self._vocabulary, prefix)
-        # "\uffff" sorts after every character a word can contain, so this lands just past
-        # the last word that starts with the prefix.
-        end = bisect.bisect_left(self._vocabulary, prefix + "\uffff")
+        # The largest Unicode code point sorts after letters and digits in any alphabet.
+        end = bisect.bisect_left(self._vocabulary, prefix + chr(0x10ffff))
         found = [(w, len(self.postings[w])) for w in self._vocabulary[start:end]]
         return sorted(found, key=lambda item: (-item[1], item[0]))[:top]
+
+
+def _result_limit(top: int) -> int:
+    try:
+        limit = operator.index(top)
+    except TypeError:
+        raise ValueError(f"top must be a positive integer, got {top!r}") from None
+    if isinstance(top, bool) or limit < 1:
+        raise ValueError(f"top must be a positive integer, got {top!r}")
+    return limit

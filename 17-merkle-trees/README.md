@@ -28,8 +28,8 @@ All in [merkle_tree.py](merkle_tree.py):
 - [`_split`](merkle_tree.py#L35-L40): where a range divides. RFC 6962 splits at the largest power of two smaller than the count, which defines one tree shape for *any* number of leaves without duplicating the odd one out.
 - [`_hash`](merkle_tree.py#L52-L61): the hash of any range of leaves, memoised so each range is computed once.
 - [`diff`](merkle_tree.py#L67-L86): descend only into unequal subtrees, counting comparisons.
-- [`proof`](merkle_tree.py#L88-L106) and [`verify`](merkle_tree.py#L109-L130): build and check an inclusion proof. `verify` needs only the leaf, its position, the leaf count, the proof and the root. It rejects a position outside the tree and a proof with missing or extra hashes, because either one would otherwise let a proof pass for the wrong leaf.
-- [`root_without_domain_separation`](merkle_tree.py#L133-L145): the bug, kept on purpose so the demo can show the collision.
+- [`proof`](merkle_tree.py#L88-L108) and [`verify`](merkle_tree.py#L111-L136): build and check an inclusion proof. `verify` needs only the leaf, its position, the leaf count, the proof and the root. Both functions require integer positions (not booleans), and `verify` also requires an integer leaf count. It rejects a position outside the tree and a proof with missing or extra hashes, because either one would otherwise let a proof pass for the wrong leaf.
+- [`root_without_domain_separation`](merkle_tree.py#L139-L151): the bug, kept on purpose so the demo can show the collision.
 
 ## Run it
 

@@ -3,10 +3,12 @@
 SIMULATION: no network and no real payments. The "payment service" is a counter, a lost
 response is a coin flip from a seeded generator, and retry timing is computed, not slept.
 Output is the same on every run.
+Pass --seed N to see a different run, such as `python demo.py --seed 7`.
 """
 
 from __future__ import annotations
 
+import argparse
 import random
 from collections import Counter
 
@@ -17,6 +19,7 @@ LOSS_RATE = 0.2  # chance the reply is lost AFTER the charge succeeded
 MAX_ATTEMPTS = 4
 CLIENTS = 1000
 RETRIES, BASE, CAP = 3, 0.1, 2.0  # per client in part 3; seconds
+SEED = 0  # the run shown in the README; --seed N adds N to every seed below
 
 
 class SimulatedClock:
@@ -27,9 +30,9 @@ class SimulatedClock:
         return self.now
 
 
-def run_payments(use_keys: bool) -> tuple[int, int]:
+def run_payments(use_keys: bool, seed: int = SEED) -> tuple[int, int]:
     """Returns (customers charged more than once, total charges made)."""
-    rng = random.Random(1)
+    rng = random.Random(1 + seed)
     store = IdempotencyStore(ttl_seconds=86_400, clock=SimulatedClock())
     charges: Counter[str] = Counter()
     for order in range(PAYMENTS):
@@ -55,7 +58,7 @@ def busiest_10ms(arrival_times: list[float]) -> int:
     return max(Counter(int(t * 100) for t in arrival_times).values())
 
 
-def main() -> None:
+def main(seed: int = SEED) -> None:
     print(f"SIMULATION: {PAYMENTS:,} payments; {LOSS_RATE:.0%} of replies are lost after the "
           "charge succeeds; clients retry")
     print()
@@ -63,7 +66,7 @@ def main() -> None:
     print(f"[1/3] Client retries until it hears back (up to {MAX_ATTEMPTS} attempts)")
     print(f"      {'':<24}{'charged twice or more':>23}{'total charges':>15}")
     for label, use_keys in (("no idempotency key", False), ("with idempotency key", True)):
-        double, total = run_payments(use_keys)
+        double, total = run_payments(use_keys, seed)
         print(f"      {label:<24}{double:>23,}{total:>15,}")
     print()
 
@@ -80,7 +83,7 @@ def main() -> None:
     print(f"      different parameters -> {reused} (a client bug; guessing could charge $5,000)")
     print()
 
-    rng = random.Random(3)
+    rng = random.Random(3 + seed)
     print(f"[3/3] A blip: {CLIENTS:,} clients fail at the same moment and each retry {RETRIES} "
           f"times (base {BASE:g} s, cap {CAP:g} s)")
     print(f"      {'backoff':<22}{'total retries':>14}{'busiest 10 ms window':>23}")
@@ -104,4 +107,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(
+        description="Double charges, idempotency keys and retry storms.")
+    parser.add_argument("--seed", type=int, default=SEED,
+                        help=f"number added to every seed the demo uses (default {SEED})")
+    main(parser.parse_args().seed)

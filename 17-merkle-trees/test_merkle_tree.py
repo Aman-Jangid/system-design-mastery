@@ -30,6 +30,15 @@ class RootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             MerkleTree([])
 
+    def test_leaves_cannot_be_edited_after_building(self) -> None:
+        tree = MerkleTree(data(4))
+        root = tree.root
+
+        with self.assertRaises(TypeError):
+            tree.leaves[0] = b"z"
+
+        self.assertEqual(tree.root, root)
+
     def test_tree_is_independent_of_the_callers_list(self) -> None:
         original = data(4)
         expected_leaves = list(original)
@@ -38,7 +47,7 @@ class RootTest(unittest.TestCase):
 
         original[2] = b"changed"
 
-        self.assertEqual(tree.leaves, expected_leaves)
+        self.assertEqual(tree.leaves, tuple(expected_leaves))
         self.assertEqual(tree.root, expected_root)
         self.assertEqual(tree.diff(MerkleTree(expected_leaves)), [])
 
@@ -87,6 +96,24 @@ class ProofTest(unittest.TestCase):
         tree = MerkleTree(data(5))
         for index in (5, 99, -1):
             self.assertFalse(verify(data(5)[4], index, 5, tree.proof(4), tree.root), index)
+
+    def test_proof_rejects_non_integer_indices(self) -> None:
+        tree = MerkleTree(data(5))
+        for index in (1.5, 1.0, True, False, "1", None):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                tree.proof(index)
+
+    def test_verify_rejects_non_integer_indices(self) -> None:
+        tree = MerkleTree(data(5))
+        for index in (1.5, 1.0, True, False, "1", None):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                verify(data(5)[1], index, 5, tree.proof(1), tree.root)
+
+    def test_verify_rejects_non_integer_leaf_counts(self) -> None:
+        tree = MerkleTree(data(5))
+        for count in (5.5, 5.0, True, False, "5", None):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                verify(data(5)[1], 1, count, tree.proof(1), tree.root)
 
     def test_a_padded_or_shortened_proof_fails(self) -> None:
         tree = MerkleTree(data(5))

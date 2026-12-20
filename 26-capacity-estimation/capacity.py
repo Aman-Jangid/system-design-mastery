@@ -24,6 +24,7 @@ import heapq
 import math
 import random
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Context
 from fractions import Fraction
 
 SECONDS_PER_DAY = 86_400
@@ -51,23 +52,24 @@ def round_to_one_digit(value: float) -> float:
     """3,333,333 becomes 3,000,000: the precision you can carry in your head."""
     if value <= 0:
         return value
-    magnitude = 10 ** math.floor(math.log10(value))
-    return round(value / magnitude) * magnitude
+    # Use the written decimal so a halfway value like 0.15 stays exactly halfway.
+    return float(Context(prec=1, rounding=ROUND_HALF_UP).create_decimal(str(value)))
 
 
 def estimate(assume: Assumptions, rough: bool = False) -> Estimate:
     """The arithmetic. rough=True rounds every input to one digit first, as you would aloud."""
-    if min(assume.writes_per_day, assume.reads_per_write, assume.bytes_per_record,
-           assume.retention_years, assume.peak_factor) <= 0:
-        raise ValueError("every assumption must be positive")
+    fields = (assume.writes_per_day, assume.reads_per_write, assume.bytes_per_record,
+              assume.retention_years, assume.peak_factor)
+    if any(isinstance(v, bool) or not math.isfinite(v) or v <= 0 for v in fields):
+        raise ValueError("every assumption must be a finite positive number")
     shape = round_to_one_digit if rough else float
     day = ROUGH_SECONDS_PER_DAY if rough else SECONDS_PER_DAY
-    writes, ratio = shape(assume.writes_per_day), shape(assume.reads_per_write)
+    writes, ratio, size, years, peak = map(shape, fields)
     writes_per_second = writes / day
     reads_per_second = writes_per_second * ratio
-    days_kept = (400 if rough else 365) * assume.retention_years  # 400: easy to multiply
-    return Estimate(writes_per_second, reads_per_second, reads_per_second * assume.peak_factor,
-                    writes * days_kept * shape(assume.bytes_per_record))
+    days_kept = (400 if rough else 365) * years  # 400: easy to multiply
+    return Estimate(writes_per_second, reads_per_second, reads_per_second * peak,
+                    writes * days_kept * size)
 
 
 @dataclass(frozen=True)
@@ -86,8 +88,12 @@ def simulate_servers(arrival_rate: float, service_time: float, workers: int, req
     SIMULATION: arrival gaps and service times are drawn from exponential distributions, the
     textbook model for independent users (an "M/M/c queue"). Real latency has longer tails.
     """
-    if arrival_rate <= 0 or service_time <= 0 or workers < 1 or requests < 1:
-        raise ValueError("need arrival_rate > 0, service_time > 0, workers >= 1, requests >= 1")
+    if (isinstance(arrival_rate, bool) or not math.isfinite(arrival_rate) or arrival_rate <= 0
+            or isinstance(service_time, bool) or not math.isfinite(service_time)
+            or service_time <= 0
+            or not isinstance(workers, int) or isinstance(workers, bool) or workers < 1
+            or not isinstance(requests, int) or isinstance(requests, bool) or requests < 2):
+        raise ValueError("need finite arrival_rate/service_time > 0, workers >= 1, requests >= 2")
     free_at = [0.0] * workers  # a heap: when each worker next becomes free
     now, latencies, events = 0.0, [], []
     for _ in range(requests):

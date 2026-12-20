@@ -26,7 +26,12 @@ from functools import lru_cache
 from typing import Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-TRACKING_PARAMS = {"utm_source", "utm_medium", "utm_campaign", "fbclid", "gclid"}
+# Every utm_* name Google documents, plus the click IDs Facebook and Google Ads add. Listed one
+# by one: a startswith("utm_") test would also drop a page's own utm_region-style parameter.
+TRACKING_PARAMS = {
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+    "utm_source_platform", "utm_creative_format", "utm_marketing_tactic", "fbclid", "gclid",
+}
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -50,14 +55,16 @@ def normalized_key(url: str) -> str:
     if ":" in host:  # IPv6: keep the brackets, or [::1]:8080 and [::1:8080] (two servers)
         host = f"[{host}]"  # would both become ::1:8080 and share one key
     netloc = host if parts.port in (None, DEFAULT_PORTS.get(scheme)) else f"{host}:{parts.port}"
+    # Use surrogateescape both ways to keep non-UTF-8 bytes like %E9 and %E8 distinct.
+    pairs = parse_qsl(parts.query, keep_blank_values=True, errors="surrogateescape")
     # Sort by name only. sorted() is stable, so a repeated parameter keeps its values in the
     # order sent: ?sort=price&sort=date may be a different page from ?sort=date&sort=price.
-    query = sorted(((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-                    if k not in TRACKING_PARAMS), key=lambda pair: pair[0])
+    query = sorted(((k, v) for k, v in pairs if k not in TRACKING_PARAMS),
+                   key=lambda pair: pair[0])
     # An empty path means "/" for http and https (RFC 3986 6.2.3), so the bare domain and "/"
     # share a key. Only an empty path: /a and /a/ can be different pages.
     path = parts.path or ("/" if scheme in DEFAULT_PORTS else "")
-    return f"{scheme}://{netloc}{path}?{urlencode(query)}"
+    return f"{scheme}://{netloc}{path}?{urlencode(query, errors='surrogateescape')}"
 
 
 class Origin:

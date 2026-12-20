@@ -30,15 +30,16 @@ That sounds simple, but every replica is a little behind the primary, and *how* 
 
 All in [replication.py](replication.py):
 
-- [`Replica.lsn_at`](replication.py#L37-L40): how much of the log a replica has by a given time. Entries arrive in order ([line 64](replication.py#L64)), so it's a binary search over arrival times.
-- [`write`](replication.py#L56-L74): the three modes are three lines, [68](replication.py#L68), [70](replication.py#L70) and [72](replication.py#L72): acknowledge now, at the first arrival, or at the last.
-- [`read`](replication.py#L76-L88): with a `min_lsn` token, a lagging replica can't answer, and the read goes to the primary ([line 82](replication.py#L82)).
-- [`fail_over`](replication.py#L90-L104): promote the most up-to-date survivor and list the acknowledged writes it doesn't have. `survivors` models losing replicas in the same incident.
+- [`Replica.lsn_at`](replication.py#L46-L49): how much of the log a replica has by a given time. Entries arrive in order ([line 73](replication.py#L73)), so it's a binary search over arrival times.
+- [`write`](replication.py#L65-L83): the three modes are three lines, [68](replication.py#L77), [70](replication.py#L79) and [72](replication.py#L81): acknowledge now, at the first arrival, or at the last.
+- [`read`](replication.py#L85-L97): with a `min_lsn` token, a lagging replica can't answer, and the read goes to the primary ([line 91](replication.py#L91)).
+- [`fail_over`](replication.py#L99-L113): promote the most up-to-date survivor and list the acknowledged writes it doesn't have. `survivors` models losing replicas in the same incident.
 
 ## Run it
 
 ```bash
 python demo.py
+python demo.py --seed 7    # a different random run
 python -m unittest
 ```
 

@@ -124,6 +124,17 @@ class PhoneTest(unittest.TestCase):
         self.assertEqual([m.text for m in ana.shown["team"]], ["one", "two"])
         self.assertEqual(len(service.inboxes["ana"]), 0)  # acked
 
+    def test_a_user_in_no_conversation_syncs_to_an_empty_screen(self) -> None:
+        service, _ = make_service()
+        dan = Phone(service, "dan")
+        dan.sync()  # no inbox yet: nothing to show, not a KeyError
+        self.assertEqual((dan.shown, dan.notices), ({}, 0))
+        self.assertNotIn("dan", service.inboxes)  # syncing must not create one
+        service.create("dm", ["ana", "dan"])
+        service.send("ana", "dm", "welcome", "a1", "chat-1")
+        dan.sync()
+        self.assertEqual([m.text for m in dan.shown["dm"]], ["welcome"])
+
     def test_an_offline_phone_catches_up_with_one_log_read(self) -> None:
         service, _ = make_service()
         for n in range(50):
@@ -170,6 +181,23 @@ class PhoneTest(unittest.TestCase):
         service.send("ana", "team", "hello", "m1", "chat-1")
         with self.assertRaises(ValueError):
             service.history("ana", "team", after_seq=-1)
+
+    def test_history_rejects_non_whole_after_seq(self) -> None:
+        # True is 1 as an int, and 0.5 / NaN fail as slice indices: none of
+        # them is a position in the log, so each is rejected up front instead
+        # of silently skipping a message or leaking a TypeError.
+        service, _ = make_service()
+        service.send("ana", "team", "hello", "m1", "chat-1")
+        for bad in (True, 0.5, float("nan"), float("inf")):
+            with self.subTest(after_seq=bad), self.assertRaises(ValueError):
+                service.history("ana", "team", after_seq=bad)
+        self.assertEqual([m.text for m in service.history("ana", "team", after_seq=0)],
+                         ["hello"])
+
+    def test_bad_visibility_timeout_rejected_at_construction(self) -> None:
+        for bad in (float("nan"), float("inf"), 0, -1):
+            with self.subTest(visibility_timeout=bad), self.assertRaises(ValueError):
+                ChatService({"chat-1": 0.0}, FakeClock(), visibility_timeout=bad)
 
 
 if __name__ == "__main__":

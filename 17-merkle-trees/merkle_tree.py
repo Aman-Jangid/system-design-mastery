@@ -44,8 +44,8 @@ class MerkleTree:
     def __init__(self, leaves: list[bytes]) -> None:
         if not leaves:
             raise ValueError("a Merkle tree needs at least one leaf")
-        # Keep cached hashes consistent if the caller later edits their input list.
-        self.leaves = list(leaves)
+        # A tuple, not a list: editing leaves later would stale the cached root/diff/proof hashes.
+        self.leaves = tuple(leaves)
         self._cache: dict[tuple[int, int], bytes] = {}
         self.comparisons = 0  # hash comparisons made by the last diff()
 
@@ -87,6 +87,8 @@ class MerkleTree:
 
     def proof(self, index: int) -> list[bytes]:
         """Sibling hashes from leaf `index` up to the root, bottom first."""
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise ValueError("leaf index must be an integer")
         if not 0 <= index < len(self.leaves):
             raise IndexError(f"leaf {index} out of range")
         path: list[bytes] = []
@@ -108,6 +110,10 @@ class MerkleTree:
 
 def verify(leaf: bytes, index: int, leaf_count: int, path: list[bytes], root: bytes) -> bool:
     """Recompute the root from one leaf and its proof. Needs no other data."""
+    if not isinstance(index, int) or isinstance(index, bool):
+        raise ValueError("leaf index must be an integer")
+    if not isinstance(leaf_count, int) or isinstance(leaf_count, bool):
+        raise ValueError("leaf count must be an integer")
     if not 0 <= index < leaf_count:
         return False  # past the end, the walk would quietly check the last leaf instead
 

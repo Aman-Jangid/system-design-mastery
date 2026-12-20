@@ -32,10 +32,10 @@ Why not just a **fixed window** ("reset the counter every second")? A client can
 
 All in [rate_limiter.py](rate_limiter.py):
 
-- [`TokenBucket._refill`](rate_limiter.py#L46-L53): there's no background timer adding tokens. Each time a request arrives, the bucket calculates `elapsed time x refill_rate` and adds that many tokens at once. It gives the same result as a timer, without a thread. The `min(...)` on [line 52](rate_limiter.py#L52) stops an idle client from saving up an unlimited burst.
-- [`TokenBucket.retry_after`](rate_limiter.py#L63-L71): when a request is rejected, tells the client how long until the next token arrives. A server sends this number in the `Retry-After` header.
-- [`SlidingWindowCounter._advance`](rate_limiter.py#L99-L107): when time moves into a new window, the current count becomes the previous count. If a whole window passed in silence, the previous count is 0.
-- [`SlidingWindowCounter.estimated_count`](rate_limiter.py#L109-L118): the weighted formula from the diagram.
+- [`TokenBucket._refill`](rate_limiter.py#L50-L57): there's no background timer adding tokens. Each time a request arrives, the bucket calculates `elapsed time x refill_rate` and adds that many tokens at once. It gives the same result as a timer, without a thread. The `min(...)` on [line 56](rate_limiter.py#L56) stops an idle client from saving up an unlimited burst.
+- [`TokenBucket.retry_after`](rate_limiter.py#L70-L80): when a request is rejected, tells the client how long until the next token arrives. A server sends this number in the `Retry-After` header.
+- [`SlidingWindowCounter._advance`](rate_limiter.py#L108-L116): when time moves into a new window, the current count becomes the previous count. If a whole window passed in silence, the previous count is 0.
+- [`SlidingWindowCounter.estimated_count`](rate_limiter.py#L118-L127): the weighted formula from the diagram.
 
 Both classes take a `clock` argument, a function that returns the current time. Real code uses the default `time.monotonic`, a clock that never jumps backwards when the system time changes. The demo and tests pass in a *simulated* clock instead, so they run instantly and give the same result on every run.
 

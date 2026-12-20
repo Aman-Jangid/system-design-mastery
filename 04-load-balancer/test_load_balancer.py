@@ -28,6 +28,17 @@ class RoundRobinTest(unittest.TestCase):
 
 
 class LeastConnectionsTest(unittest.TestCase):
+    def test_idle_backends_share_sequential_requests(self) -> None:
+        lb = three(LeastConnections())
+        self.assertEqual(Counter(pick_names(lb, 900)), {"a": 300, "b": 300, "c": 300})
+
+    def test_rotates_only_among_the_least_busy_backends(self) -> None:
+        lb = three(LeastConnections())
+        busy = lb.acquire()
+        self.assertEqual(busy.name, "a")
+        self.assertEqual(pick_names(lb, 6), list("bcbcbc"))
+        lb.release(busy)
+
     def test_picks_the_backend_with_fewest_requests_in_flight(self) -> None:
         lb = three(LeastConnections())
         first, second = lb.acquire(), lb.acquire()  # a and b are now busy
@@ -103,6 +114,16 @@ class ValidationTest(unittest.TestCase):
         lb = three(RoundRobin())
         with self.assertRaises(ValueError):
             lb.release(lb.backends[0])
+
+    def test_non_integer_and_bool_settings_raise_value_error(self) -> None:
+        for bad in (float("nan"), float("inf"), float("-inf"), 1.5, True, False):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    Backend("a", weight=bad)  # type: ignore[arg-type]
+                with self.assertRaises(ValueError):
+                    three(RoundRobin(), unhealthy_after=bad)  # type: ignore[arg-type]
+                with self.assertRaises(ValueError):
+                    three(RoundRobin(), healthy_after=bad)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

@@ -25,8 +25,11 @@ def optimal_size(expected_items: int, false_positive_rate: float) -> tuple[int, 
 
     These are the standard formulas: m = -n ln(p) / (ln 2)^2 and k = (m / n) ln 2.
     """
-    if expected_items < 1:
-        raise ValueError(f"expected_items must be >= 1, got {expected_items}")
+    # Same check as the constructor: True is an int in Python, and inf or NaN would only fail
+    # later inside math.ceil with a confusing message.
+    whole = isinstance(expected_items, int) and not isinstance(expected_items, bool)
+    if not whole or expected_items < 1:
+        raise ValueError(f"expected_items must be an integer >= 1, got {expected_items!r}")
     if not 0 < false_positive_rate < 1:
         raise ValueError(f"false_positive_rate must be between 0 and 1, got {false_positive_rate}")
     bits = math.ceil(-expected_items * math.log(false_positive_rate) / math.log(2) ** 2)
@@ -36,8 +39,9 @@ def optimal_size(expected_items: int, false_positive_rate: float) -> tuple[int, 
 
 class BloomFilter:
     def __init__(self, bits: int, hash_count: int) -> None:
-        if bits < 1 or hash_count < 1:
-            raise ValueError("bits and hash_count must both be >= 1")
+        for name, value in (("bits", bits), ("hash_count", hash_count)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be an integer >= 1, got {value!r}")
         self.bits = bits
         self.hash_count = hash_count
         self.items_added = 0
@@ -63,9 +67,16 @@ class BloomFilter:
         return [(h1 + i * step) % self.bits for i in range(self.hash_count)]
 
     def add(self, item: str) -> None:
+        # Count distinct items, not calls: re-adding sets no new bit, so the filter is no
+        # fuller. A new item whose bits were all set already (a false positive) is not
+        # counted either, which makes the count, and the prediction, slightly low.
+        new_bit = False
         for position in self._positions(item):
-            self._array[position // 8] |= 1 << (position % 8)
-        self.items_added += 1
+            byte, mask = position // 8, 1 << (position % 8)
+            new_bit = new_bit or not self._array[byte] & mask
+            self._array[byte] |= mask
+        if new_bit:
+            self.items_added += 1
 
     def __contains__(self, item: object) -> bool:
         """False means definitely never added. True means probably added."""

@@ -61,6 +61,7 @@ Allow only `http(s)` targets, rate-limit link creation per user ([chapter 01](..
 2. **"Same URL shortened twice: same code?"** Different codes are simpler and keep per-user analytics separate. Reusing codes needs a reverse index and leaks that someone else shortened it.
 3. **"Custom aliases?"** Same table, a uniqueness check, and a reserved-word list.
 4. **"Deleting a link?"** Delete from the store *and* evict the cache entry, or the link keeps working until it expires from the cache.
+5. **"What do random codes cost the database?"** Every new link lands at a random place in the index on `code`. Once that index outgrows memory, most inserts read one page and write back another: in the [chapter 27](../27-database-indexes/) demo, random keys made a B-tree write 34,106 pages where increasing keys wrote 1,019. At 39 new links a second that's affordable, and it's the price of codes nobody can guess. If writes ever became the bottleneck, an LSM-based store wrote the same 1,460 pages either way.
 
 ## 7. Red flags interviewers notice
 

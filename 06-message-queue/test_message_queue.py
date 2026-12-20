@@ -26,6 +26,35 @@ class QueueTest(unittest.TestCase):
             self.queue.send(body)
         self.assertEqual([self.queue.receive().body for _ in range(3)], ["a", "b", "c"])
 
+    def test_explicit_id_is_reserved_until_ack(self) -> None:
+        self.queue.send("first", message_id="q-1")
+        held = self.queue.receive()
+        with self.assertRaises(ValueError):
+            self.queue.send("duplicate", message_id=held.id)
+        self.assertNotEqual(self.queue.send("automatic"), held.id)
+        self.assertTrue(self.queue.delete(held.receipt))
+        self.assertEqual(self.queue.send("reused", message_id=held.id), held.id)
+
+    def test_queues_on_one_topic_can_share_a_dead_letter_queue(self) -> None:
+        # Both copies have the same id. Parking the second must not fail, or it would block
+        # every message behind it.
+        parked = Queue("dead", 10, clock=self.clock)
+        topic = Topic("orders")
+        queues = [Queue(name, 10, max_receives=1, dead_letter=parked, clock=self.clock)
+                  for name in ("billing", "email")]
+        for queue in queues:
+            topic.subscribe(queue)
+        bad = topic.publish("bad")
+        topic.publish("good")
+        for queue in queues:
+            self.assertEqual(queue.receive().body, "bad")
+        self.clock.now += 10
+        self.assertEqual([queue.receive().body for queue in queues], ["good", "good"])
+        copies = [parked.receive(), parked.receive()]
+        self.assertEqual([copy.id for copy in copies], [bad, bad])
+        self.assertEqual([parked.delete(copy.receipt) for copy in copies], [True, True])
+        self.assertEqual(len(parked), 0)
+
     def test_empty_queue_returns_none(self) -> None:
         self.assertIsNone(self.queue.receive())
 
@@ -135,6 +164,26 @@ class QueueTest(unittest.TestCase):
 
 
 class TopicTest(unittest.TestCase):
+    def test_topic_and_queue_with_same_name_produce_distinct_ids(self) -> None:
+        topic, queue = Topic("orders"), Queue("orders", 10)
+        topic.subscribe(queue)
+        direct = queue.send("direct")
+        published = topic.publish("event")
+        self.assertNotEqual(direct, published)
+        self.assertEqual([queue.receive().id for _ in range(2)], [direct, published])
+
+    def test_fanout_skips_ids_already_used_by_a_subscriber(self) -> None:
+        topic = Topic("events")
+        first, second = Queue("one", 10), Queue("two", 10)
+        topic.subscribe(first)
+        topic.subscribe(second)
+        reserved = Topic("events").publish("unused")
+        second.send("explicit", reserved)
+        published = topic.publish("event")
+        self.assertNotEqual(published, reserved)
+        self.assertEqual(first.receive().id, published)
+        self.assertEqual([second.receive().id for _ in range(2)], [reserved, published])
+
     def test_every_subscriber_gets_its_own_copy_with_the_same_id(self) -> None:
         topic = Topic("t")
         first, second = Queue("a", 10), Queue("b", 10)

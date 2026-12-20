@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" width="900" height="560" role="img" aria-label="Two people book the last of 10 seats at once. Both transactions count 9 taken, so both write a booking. Under snapshot isolation both commit and 11 seats are sold. Under serializable the second commit is refused, runs again, counts 10, and turns Ben away. Below, wrong results out of 86 orders: read uncommitted 46, read committed 57, snapshot 36, serializable 0.">
+<rect width="900" height="560" rx="12" fill="#0B0D10" stroke="#262B33" stroke-width="1.5"/>
+<g font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<text x="40" y="44" font-size="20" fill="#ECE8E1" font-weight="700">One seat left, two buyers at the same moment</text>
+<text x="40" y="70" font-size="14" fill="#8B919B">Each transaction checks before it books. Neither can see the other, so both checks pass.</text>
+<text x="160" y="104" font-size="14" fill="#8B919B" text-anchor="middle">Read</text>
+<text x="305" y="104" font-size="14" fill="#8B919B" text-anchor="middle">Write</text>
+<text x="450" y="104" font-size="14" fill="#8B919B" text-anchor="middle">Commit</text>
+<text x="40" y="140" font-size="16" fill="#ECE8E1" font-weight="700">Ada</text>
+<text x="40" y="238" font-size="16" fill="#ECE8E1" font-weight="700">Ben</text>
+<line x1="90" y1="135" x2="395" y2="135" stroke="#262B33" stroke-width="1.5"/>
+<line x1="90" y1="233" x2="395" y2="233" stroke="#262B33" stroke-width="1.5"/>
+<rect x="95" y="116" width="130" height="38" rx="7" fill="#12151A" stroke="#262B33" stroke-width="1.5"/>
+<text x="160.0" y="140" font-size="14" fill="#ECE8E1" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace">9 of 10 taken</text>
+<rect x="240" y="116" width="130" height="38" rx="7" fill="#12151A" stroke="#262B33" stroke-width="1.5"/>
+<text x="305.0" y="140" font-size="14" fill="#ECE8E1" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace">book seat 10</text>
+<rect x="395" y="116" width="110" height="38" rx="7" fill="#12151A" stroke="#3DD6B5" stroke-width="2"/>
+<text x="450.0" y="140" font-size="14" fill="#ECE8E1" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace">saved</text>
+<rect x="95" y="214" width="130" height="38" rx="7" fill="#12151A" stroke="#FFB224" stroke-width="2"/>
+<text x="160.0" y="238" font-size="14" fill="#ECE8E1" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace">9 of 10 taken</text>
+<rect x="240" y="214" width="130" height="38" rx="7" fill="#12151A" stroke="#262B33" stroke-width="1.5"/>
+<text x="305.0" y="238" font-size="14" fill="#ECE8E1" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace">book seat 10</text>
+<text x="95" y="272" font-size="14" fill="#FFB224">Out of date once Ada commits</text>
+<line x1="505" y1="233" x2="548" y2="176" stroke="#FF5A4E" stroke-width="2"/>
+<line x1="505" y1="233" x2="548" y2="284" stroke="#3DD6B5" stroke-width="2"/>
+<rect x="395" y="214" width="110" height="38" rx="7" fill="#12151A" stroke="#FFB224" stroke-width="2"/>
+<text x="450.0" y="238" font-size="14" fill="#ECE8E1" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, monospace">allowed?</text>
+<rect x="550" y="116" width="310" height="104" rx="7" fill="#12151A" stroke="#FF5A4E" stroke-width="2"/>
+<text x="568" y="142" font-size="16" fill="#FF5A4E" font-weight="700">Snapshot: yes</text>
+<text x="568" y="166" font-size="14" fill="#8B919B">Ben wrote a different row from Ada, so</text>
+<text x="568" y="186" font-size="14" fill="#8B919B">nothing seems to clash.</text>
+<text x="568" y="208" font-size="15" fill="#ECE8E1" font-weight="700">11 of 10 seats sold</text>
+<rect x="550" y="234" width="310" height="104" rx="7" fill="#12151A" stroke="#3DD6B5" stroke-width="2"/>
+<text x="568" y="260" font-size="16" fill="#3DD6B5" font-weight="700">Serializable: no</text>
+<text x="568" y="284" font-size="14" fill="#8B919B">That count is out of date. Run it again:</text>
+<text x="568" y="304" font-size="14" fill="#8B919B">now 10 of 10 are taken, so Ben is told no.</text>
+<text x="568" y="326" font-size="15" fill="#ECE8E1" font-weight="700">10 of 10 seats sold</text>
+<line x1="40" y1="360" x2="860" y2="360" stroke="#262B33" stroke-width="1.5"/>
+<text x="40" y="392" font-size="16" fill="#ECE8E1" font-weight="700">Wrong results across five classic bugs</text>
+<text x="350" y="392" font-size="14" fill="#8B919B">(out of 86 orders two transactions can run in)</text>
+<text x="40" y="427" font-size="15" fill="#ECE8E1">Read uncommitted</text>
+<rect x="190" y="412" width="468.1" height="20" rx="3" fill="#FF5A4E"/>
+<text x="666" y="427" font-size="15" fill="#ECE8E1" font-weight="700">46</text>
+<text x="40" y="459" font-size="15" fill="#ECE8E1">Read committed</text>
+<rect x="190" y="444" width="580.0" height="20" rx="3" fill="#FF5A4E"/>
+<text x="778" y="459" font-size="15" fill="#ECE8E1" font-weight="700">57</text>
+<text x="40" y="491" font-size="15" fill="#ECE8E1">Snapshot</text>
+<rect x="190" y="476" width="366.3" height="20" rx="3" fill="#FF5A4E"/>
+<text x="564" y="491" font-size="15" fill="#ECE8E1" font-weight="700">36</text>
+<text x="40" y="523" font-size="15" fill="#ECE8E1">Serializable</text>
+<rect x="190" y="508" width="3.0" height="20" rx="3" fill="#3DD6B5"/>
+<text x="201" y="523" font-size="15" fill="#ECE8E1" font-weight="700">0</text>
+</g></svg>

@@ -3,10 +3,12 @@
 SIMULATION: no real network. Each service is a function that "works" for a random time drawn
 from a seeded generator, then calls other services, passing a W3C traceparent header. Times are
 simulated milliseconds, not measurements. Output is the same on every run.
+Pass --seed N to see a different run, such as `python demo.py --seed 7`.
 """
 
 from __future__ import annotations
 
+import argparse
 import random
 
 from tracing import (Span, TailSampler, Tracer, critical_path, format_traceparent,
@@ -21,6 +23,7 @@ WORK_MS = {"frontend": 6, "auth": 12, "cart": 8, "inventory-db": 18, "recommenda
            "pricing": 35, "payment": 55}
 PAYMENT_FAILURE_RATE, REQUESTS, SLOW_MS = 0.01, 4_000, 260
 HEAD_RATE, TAIL_EXTRA = 0.10, 0.05  # head: share sampled; tail: share of normal traces kept
+SEED = 0  # the run shown in the README; --seed N adds N to every seed below
 
 
 def handle(tracer: Tracer, timing: random.Random, service: str, headers: dict[str, str],
@@ -42,10 +45,11 @@ def handle(tracer: Tracer, timing: random.Random, service: str, headers: dict[st
     return clock, error
 
 
-def one_request(speedup: dict[str, float] | None = None, broken: frozenset[str] = frozenset()
-                ) -> tuple[list[Span], float]:
-    tracer = Tracer(random.Random(1))
-    end, _ = handle(tracer, random.Random(24), "frontend", {}, 0.0, speedup or {}, set(broken))
+def one_request(speedup: dict[str, float] | None = None, broken: frozenset[str] = frozenset(),
+                seed: int = SEED) -> tuple[list[Span], float]:
+    tracer = Tracer(random.Random(1 + seed))
+    end, _ = handle(tracer, random.Random(24 + seed), "frontend", {}, 0.0, speedup or {},
+                    set(broken))
     return tracer.spans, end
 
 
@@ -53,10 +57,10 @@ def depth(span: Span, by_id: dict[str, Span]) -> int:
     return 0 if span.parent_id not in by_id else 1 + depth(by_id[span.parent_id], by_id)
 
 
-def main() -> None:
+def main(seed: int = SEED) -> None:
     print("SIMULATION: one checkout request fans out to 7 services; times are simulated ms")
     print()
-    spans, total = one_request()
+    spans, total = one_request(seed=seed)
     by_id = {s.span_id: s for s in spans}
     path = critical_path(spans)
     root = path[0]
@@ -72,8 +76,8 @@ def main() -> None:
 
     off_path = max((s for s in spans if s not in path), key=lambda s: s.duration)
     on_path = max(path[1:], key=lambda s: s.duration)
-    _, faster_off = one_request({off_path.service: 0.5})
-    _, faster_on = one_request({on_path.service: 0.5})
+    _, faster_off = one_request({off_path.service: 0.5}, seed=seed)
+    _, faster_on = one_request({on_path.service: 0.5}, seed=seed)
     print(f"[2/4] Make one service twice as fast. Request took {total:.0f} ms.")
     print(f"      {off_path.service:<16} (slowest span NOT on the critical path): "
           f"{faster_off:.0f} ms")
@@ -81,7 +85,7 @@ def main() -> None:
           f"{faster_on:.0f} ms")
     print()
 
-    broken_spans, _ = one_request(broken=frozenset({"cart"}))
+    broken_spans, _ = one_request(broken=frozenset({"cart"}), seed=seed)
     split = traces(broken_spans)
     print("[3/4] The cart service forgets to forward the traceparent header")
     print(f"      traces recorded: {len(split)} instead of 1")
@@ -91,8 +95,9 @@ def main() -> None:
     print()
 
     print(f"[4/4] {REQUESTS:,} requests. Which traces does each sampling strategy keep?")
-    timing = random.Random(7)
-    head, everything = Tracer(random.Random(2), HEAD_RATE), Tracer(random.Random(3), 1.0)
+    timing = random.Random(7 + seed)
+    head = Tracer(random.Random(2 + seed), HEAD_RATE)
+    everything = Tracer(random.Random(3 + seed), 1.0)
     errors = slow = 0
     for _ in range(REQUESTS):
         state = timing.getstate()  # replay the same request through both tracers
@@ -100,7 +105,7 @@ def main() -> None:
         timing.setstate(state)
         handle(everything, timing, "frontend", {}, 0.0, {}, set())
         errors, slow = errors + error, slow + (end >= SLOW_MS)
-    tail = TailSampler(SLOW_MS, TAIL_EXTRA, random.Random(4))
+    tail = TailSampler(SLOW_MS, TAIL_EXTRA, random.Random(4 + seed))
     kept_head = list(traces(head.spans).values())
     kept_tail = [t for t in traces(everything.spans).values() if tail.keep(t)]
     print(f"      {errors} requests failed and {slow} took {SLOW_MS} ms or more.")
@@ -120,4 +125,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(
+        description="Trace a checkout request, critical path and sampling.")
+    parser.add_argument("--seed", type=int, default=SEED,
+                        help=f"number added to every seed the demo uses (default {SEED})")
+    main(parser.parse_args().seed)

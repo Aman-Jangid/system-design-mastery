@@ -81,6 +81,12 @@ class HashRingTest(unittest.TestCase):
             with self.subTest(count=count), self.assertRaises(ValueError):
                 ring.nodes_for("k", count)
 
+    def test_rejects_a_replica_count_that_is_not_a_whole_number(self) -> None:
+        ring = ring_with(["a", "b", "c"])
+        for count in (1.5, float("nan"), True):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                ring.nodes_for("k", count)
+
     def test_a_single_node_owns_everything(self) -> None:
         ring = ring_with(["only"], vnodes=1)
         self.assertEqual({ring.node_for(key) for key in KEYS[:100]}, {"only"})

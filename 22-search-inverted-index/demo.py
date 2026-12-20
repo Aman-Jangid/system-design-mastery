@@ -2,10 +2,12 @@
 
 SIMULATION: the catalog is generated from word lists with a seeded generator; three extra
 listings are written by hand to show how ranking can be gamed. Output is the same on every run.
+Pass --seed N to see a different run, such as `python demo.py --seed 7`.
 """
 
 from __future__ import annotations
 
+import argparse
 import random
 
 from search import InvertedIndex, tokenize
@@ -18,6 +20,7 @@ TYPES = ["running shoes", "hiking boots", "rain jacket", "backpack", "trail runn
 FEATURES = ["waterproof", "lightweight", "breathable", "insulated", "durable", "reflective",
             "packable", "cushioned", "recycled", "wide"]
 QUERY = "waterproof trail running shoes"
+SEED = 8  # the run shown in the README; --seed N picks another
 
 
 def model_names(rng: random.Random, count: int) -> list[str]:
@@ -29,8 +32,8 @@ def model_names(rng: random.Random, count: int) -> list[str]:
     return sorted(names)
 
 
-def catalog() -> list[str]:
-    rng = random.Random(8)
+def catalog(seed: int = SEED) -> list[str]:
+    rng = random.Random(seed)
     models = model_names(rng, 1500)
     titles = []
     for _ in range(PRODUCTS):
@@ -41,8 +44,8 @@ def catalog() -> list[str]:
     return titles
 
 
-def main() -> None:
-    titles = catalog()
+def main(seed: int = SEED) -> None:
+    titles = catalog(seed)
     index = InvertedIndex()
     for doc_id, title in enumerate(titles):
         index.add(doc_id, title)
@@ -91,4 +94,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Inverted index search, BM25 ranking, typeahead.")
+    parser.add_argument("--seed", type=int, default=SEED,
+                        help=f"random seed for the generated catalog (default {SEED})")
+    main(parser.parse_args().seed)

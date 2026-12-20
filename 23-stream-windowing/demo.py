@@ -4,10 +4,12 @@ SIMULATION: 40,000 taps from a seeded generator, spread over 25 minutes. Most re
 within 3 seconds, some within 40 seconds, and a few phones were offline (a tunnel, a flight)
 and upload 2 to 15 minutes late. We count taps per minute and compare with the true counts.
 Output is the same on every run.
+Pass --seed N to see a different run, such as `python demo.py --seed 7`.
 """
 
 from __future__ import annotations
 
+import argparse
 import random
 from collections import Counter
 
@@ -16,10 +18,11 @@ from stream import Event, Result, WindowedCount
 EVENTS, SPAN, MEASURED, MINUTE = 40_000, 1500, 1200, 60  # measure minutes 0 to 19
 OFFLINE, OFFLINE_DELAY = 0.03, (120, 900)  # share of offline phones; their delay range, s
 WAITS, LATENESS = (0, 5, 30, 120), (0, 120, 600, 900)  # seconds, tried in parts 2 and 3
+SEED = 0  # the run shown in the README; --seed N adds N to every seed below
 
 
-def generate(seed: int = 23) -> list[Event]:
-    rng = random.Random(seed)
+def generate(seed: int = SEED) -> list[Event]:
+    rng = random.Random(23 + seed)
     events = []
     for _ in range(EVENTS):
         happened = rng.uniform(0, SPAN)
@@ -43,8 +46,8 @@ def run(events: list[Event], **options: float | bool) -> tuple[WindowedCount, li
     return counter, [r for r in results if r.window_start < MEASURED]
 
 
-def main() -> None:
-    events = generate()
+def main(seed: int = SEED) -> None:
+    events = generate(seed)
     truth = Counter(int(e.event_time // MINUTE) for e in events if e.event_time < MEASURED)
     total = sum(truth.values())
     print(f"SIMULATION: {EVENTS:,} taps over {SPAN // 60} minutes; {OFFLINE:.0%} of them come "
@@ -100,4 +103,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Per-minute counts from phones that upload late.")
+    parser.add_argument("--seed", type=int, default=SEED,
+                        help=f"number added to the seed the demo uses (default {SEED})")
+    main(parser.parse_args().seed)

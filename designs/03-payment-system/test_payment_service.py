@@ -105,7 +105,7 @@ class WorkerTest(unittest.TestCase):
         drain(service, clock)
         self.assertEqual(service.status(payment), "Succeeded")
         self.assertEqual(len(provider.charges), 1)
-        self.assertEqual(service.reconcile(), {"charged twice": [], "charged, marked failed": []})
+        self.assertFalse(any(service.reconcile().values()))
 
     def test_lost_requests_and_replies_still_charge_once(self) -> None:
         for losses in (["request"], ["reply"], ["reply", "request", "reply"]):
@@ -160,6 +160,24 @@ class WorkerTest(unittest.TestCase):
 
 
 class ReconcileTest(unittest.TestCase):
+    def test_success_without_a_provider_charge_needs_review(self) -> None:
+        service, provider, _ = make()
+        payment = service.pay("order-1", 500, "key-1")
+        service.work()
+        self.assertFalse(any(service.reconcile().values()))
+        provider.charges.clear()
+        self.assertEqual(service.reconcile()["missing charge"], [payment])
+
+    def test_wrong_amount_is_not_an_extra_charge_to_refund(self) -> None:
+        service, provider, _ = make()
+        payment = service.pay("order-1", 500, "key-1")
+        service.work()
+        wrong = Charge(provider.charges[0].id, "order-1", payment, 450)
+        provider.charges[0] = wrong
+        report = service.reconcile()
+        self.assertEqual(report["amount mismatch"], [wrong])
+        self.assertEqual(sum(map(len, report.values())), 1)
+
     def test_refunds_clear_every_problem_and_keep_the_paid_charge(self) -> None:
         service, provider, clock = make(["reply"], provider_keys=False)
         payment = service.pay("order-1", 500, "key-1")
@@ -167,9 +185,24 @@ class ReconcileTest(unittest.TestCase):
         for charge in service.reconcile()["charged twice"]:
             service.refund(charge)
         # The refund belongs to the extra charge: the payment itself still succeeded.
-        self.assertEqual(service.reconcile(), {"charged twice": [], "charged, marked failed": []})
+        self.assertFalse(any(service.reconcile().values()))
         self.assertEqual(service.status(payment), "Succeeded")
         self.assertEqual(len(provider.charges) - len(provider.refunded), 1)
+
+    def test_a_charge_still_being_recorded_is_not_refunded(self) -> None:
+        # Regression for #193: reconciling between the crash and the retry called this charge
+        # "marked failed". Refunding it left a payment marked Succeeded that nobody paid for.
+        service, provider, clock = make()
+        payment = service.pay("order-1", 500, "key-1")
+        service.work(crashes=lambda: True)  # charged, then the worker died
+        self.assertEqual(service.reconcile(), {"charged twice": [], "charged, marked failed": [],
+                                               "charged, still pending": provider.charges,
+                                               "missing charge": [], "amount mismatch": []})
+        with self.assertRaisesRegex(ValueError, "pending"):
+            service.refund(provider.charges[0])
+        drain(service, clock)
+        self.assertEqual((service.status(payment), provider.refunded), ("Succeeded", set()))
+        self.assertFalse(any(service.reconcile().values()))
 
     def test_refunding_the_same_charge_twice_records_one_refund(self) -> None:
         # Regression for #39: a retried refund wrote a second Refunded event, so the ledger

@@ -45,16 +45,26 @@ class Result:
 
 class WindowedCount:
     def __init__(self, size: float, max_delay: float = 0.0, allowed_lateness: float = 0.0,
-                 use_event_time: bool = True) -> None:
-        if size <= 0:
-            raise ValueError("window size must be positive")
-        if max_delay < 0 or allowed_lateness < 0:
-            raise ValueError("max_delay and allowed_lateness can't be negative")
+                 use_event_time: bool = True, max_ahead: float | None = None) -> None:
+        # bool subclasses int, and NaN fails every comparison, so check both explicitly.
+        if isinstance(size, bool) or not math.isfinite(size) or size <= 0:
+            raise ValueError(f"window size must be a finite number > 0, got {size!r}")
+        for name, value in (("max_delay", max_delay), ("allowed_lateness", allowed_lateness)):
+            if isinstance(value, bool) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be a finite number >= 0, got {value!r}")
+        if max_ahead is not None and (
+            isinstance(max_ahead, bool) or not math.isfinite(max_ahead) or max_ahead < 0
+        ):
+            raise ValueError("max_ahead must be finite and >= 0")
+        self.max_ahead = max_ahead
+        self.rejected = 0  # timestamps too far ahead of the arrival clock
         self.size = size
         # Float `%` is exact for a whole-number size, and fast. A fractional size needs exact
         # arithmetic on the written decimals: in floats 0.3 % 0.1 is 0.0999..., which put an
         # event at 0.3 in the window starting at 0.2.
         self._exact_size = None if float(size).is_integer() else Fraction(str(size))
+        # With only whole numbers, every window end is whole, so plain floats compare correctly.
+        self._whole = all(float(n).is_integer() for n in (size, max_delay, allowed_lateness))
         self.max_delay = max_delay
         self.allowed_lateness = allowed_lateness
         self.use_event_time = use_event_time
@@ -65,6 +75,10 @@ class WindowedCount:
         self.peak_windows = 0  # most windows held in memory at once
 
     def process(self, event: Event) -> list[Result]:
+        if (self.use_event_time and self.max_ahead is not None
+                and event.event_time > event.arrival_time + self.max_ahead):
+            self.rejected += 1  # a bad device clock must not advance the watermark
+            return []
         now = event.arrival_time
         time = event.event_time if self.use_event_time else now
         if self._exact_size is None:
@@ -73,7 +87,7 @@ class WindowedCount:
             exact = math.floor(Fraction(str(time)) / self._exact_size) * self._exact_size
             start = float(exact)
         results = []
-        if start + self.size + self.allowed_lateness <= self.watermark:
+        if self._end(start, self.allowed_lateness) <= self.watermark:
             # Too late: we promised this window was finished and threw its state away.
             self.dropped += 1
         else:
@@ -81,7 +95,12 @@ class WindowedCount:
             if start in self.fired:  # late but allowed: publish the corrected total now
                 results.append(Result(start, self.totals[start], now, update=True))
         # The watermark trails the newest event time by max_delay, and never goes backwards.
-        self.watermark = max(self.watermark, time - self.max_delay)
+        if self._whole or not self.max_delay:
+            candidate = time - self.max_delay
+        else:
+            # Use the same decimal arithmetic as window ends so 0.3 - 0.1 reaches 0.2.
+            candidate = float(Fraction(str(time)) - Fraction(str(self.max_delay)))
+        self.watermark = max(self.watermark, candidate)
         results += self._fire(now)
         self.peak_windows = max(self.peak_windows, len(self.totals))
         return results
@@ -94,12 +113,19 @@ class WindowedCount:
     def _fire(self, now: float) -> list[Result]:
         results = []
         for start in sorted(self.totals):
-            end = start + self.size
-            if end <= self.watermark and start not in self.fired:
+            if self._end(start) <= self.watermark and start not in self.fired:
                 self.fired.add(start)  # first result: as complete as the watermark promises
                 results.append(Result(start, self.totals[start], now, update=False))
-            if end + self.allowed_lateness <= self.watermark:
+            if self._end(start, self.allowed_lateness) <= self.watermark:
                 # Past allowed lateness: free the state. Without this, memory grows forever.
                 del self.totals[start]
                 self.fired.discard(start)
         return results
+
+    def _end(self, start: float, extra: float = 0.0) -> float:
+        """start + size + extra: when a window ends, or stops taking late events."""
+        if self._exact_size is None and float(extra).is_integer():
+            return start + self.size + extra  # whole numbers: float addition is exact
+        # In floats 0.2 + 0.1 is 0.30000000000000004, so window [0.2, 0.3) would not fire when
+        # the watermark reached 0.3. Add the written decimals exactly instead.
+        return float(Fraction(str(start)) + Fraction(str(self.size)) + Fraction(str(extra)))

@@ -24,8 +24,33 @@ class OptimalSizeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             BloomFilter(0, 3)
 
+    def test_expected_items_must_be_a_whole_number(self) -> None:
+        for items in (float("inf"), float("nan"), 2.5, True):
+            message = f"expected_items must be an integer >= 1, got {items!r}"
+            with self.subTest(items=items):
+                with self.assertRaises(ValueError) as error:
+                    optimal_size(items, 0.01)
+                self.assertEqual(str(error.exception), message)
+                with self.assertRaises(ValueError):
+                    BloomFilter.for_capacity(items, 0.01)
+
 
 class BloomFilterTest(unittest.TestCase):
+    def test_constructor_rejects_non_integer_or_non_positive_sizes(self) -> None:
+        cases = (
+            (100, 2.5, "hash_count", 2.5),
+            (2.5, 3, "bits", 2.5),
+            (100, True, "hash_count", True),
+            (True, 3, "bits", True),
+            (100, 0, "hash_count", 0),
+        )
+        for bits, hash_count, name, value in cases:
+            with self.subTest(bits=bits, hash_count=hash_count):
+                with self.assertRaises(ValueError) as error:
+                    BloomFilter(bits, hash_count)
+                message = f"{name} must be an integer >= 1, got {value!r}"
+                self.assertEqual(str(error.exception), message)
+
     def test_an_empty_filter_contains_nothing(self) -> None:
         bloom = BloomFilter.for_capacity(100, 0.01)
         self.assertNotIn("anything", bloom)
@@ -53,6 +78,18 @@ class BloomFilterTest(unittest.TestCase):
             bloom.add(f"in{n}")
         rate = sum(f"out{n}" in bloom for n in range(5000)) / 5000
         self.assertGreater(rate, 0.3)
+
+    def test_adding_the_same_item_twice_counts_it_once(self) -> None:
+        # Re-adding sets no new bits, so the predicted rate must not climb.
+        once = BloomFilter.for_capacity(100, 0.01)
+        once.add("same item")
+        many = BloomFilter.for_capacity(100, 0.01)
+        for _ in range(1000):
+            many.add("same item")
+        self.assertEqual(many.items_added, 1)
+        self.assertEqual(
+            many.predicted_false_positive_rate(), once.predicted_false_positive_rate()
+        )
 
     def test_non_strings_are_never_members(self) -> None:
         bloom = BloomFilter(64, 3)

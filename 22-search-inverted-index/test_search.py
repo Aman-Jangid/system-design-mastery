@@ -16,6 +16,18 @@ def index_of(*texts: str) -> InvertedIndex:
 
 
 class TokenizeTest(unittest.TestCase):
+    def test_unicode_letters_and_canonical_equivalence(self) -> None:
+        self.assertEqual(tokenize("Café Café 東京 Müller"), ["café", "café", "東京", "müller"])
+        index = index_of("東京 Café", "東京駅 Café", "𐐀𐐁")
+        self.assertEqual(index.search_all("café"), [0, 1])
+        self.assertEqual({w for w, _ in index.complete("東")}, {"東京", "東京駅"})
+        self.assertEqual(len(index.complete("𐐨")), 1)
+
+    def test_combining_marks_stay_inside_their_word(self) -> None:
+        self.assertEqual(tokenize("हिन्दी भाषा"), ["हिन्दी", "भाषा"])
+        self.assertEqual(tokenize("كِتَاب, ที่"), ["كِتَاب", "ที่"])
+        self.assertEqual(tokenize("I \u2764\ufe0f shoes"), ["i", "shoes"])  # an emoji's mark
+
     def test_lowercases_splits_and_drops_stop_words(self) -> None:
         self.assertEqual(tokenize("The Red-Shoes, for RUNNING!"), ["red", "shoes", "running"])
 
@@ -25,6 +37,32 @@ class IndexTest(unittest.TestCase):
         index = index_of("red shoes", "blue shoes", "red hat")
         self.assertEqual(index.postings["shoes"], [0, 1])
         self.assertEqual(index.postings["red"], [0, 2])
+
+    def test_ranked_search_and_typeahead_require_a_positive_integer_limit(self) -> None:
+        index = index_of("red shoe", "red hat", "red sock")
+        for query in (index.bm25, index.complete):
+            for top in (-1, 0, 2.5, True, "2"):
+                with self.subTest(query=query.__name__, top=top):
+                    with self.assertRaises(ValueError) as error:
+                        query("red", top=top)
+                    self.assertIn(repr(top), str(error.exception))
+            self.assertEqual(len(query("red", top=1)), 1)
+
+    def test_invalid_limit_is_rejected_even_without_matches(self) -> None:
+        index = InvertedIndex()
+        for query in (index.bm25, index.complete):
+            with self.subTest(query=query.__name__), self.assertRaises(ValueError):
+                query("", top=0)
+
+    def test_integer_like_limits_still_work(self) -> None:
+        class One:
+            def __index__(self) -> int:
+                return 1
+
+        index = index_of("red shoe", "red hat")
+        for query in (index.bm25, index.complete):
+            with self.subTest(query=query.__name__):
+                self.assertEqual(query("red", top=One()), query("red", top=1))
 
     def test_documents_must_arrive_in_order_and_once(self) -> None:
         index = index_of("a b", "c d")
@@ -40,6 +78,15 @@ class SearchAllTest(unittest.TestCase):
         self.assertEqual(index.search_all("red shoes"), [0, 3])
         self.assertEqual(index.search_all("purple"), [])
         self.assertEqual(index.search_all("the and"), [])
+
+    def test_search_without_terms_resets_examined(self) -> None:
+        index = index_of("red shoes", "red hat", "blue shoes")
+        for query in ("the and", ""):
+            with self.subTest(query=query):
+                self.assertEqual(index.search_all("red shoes"), [0])
+                self.assertGreater(index.examined, 0)
+                self.assertEqual(index.search_all(query), [])
+                self.assertEqual(index.examined, 0)
 
     def test_single_word_result_is_a_copy(self) -> None:
         index = InvertedIndex()

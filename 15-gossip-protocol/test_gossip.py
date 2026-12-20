@@ -69,6 +69,22 @@ class SpreadTest(unittest.TestCase):
         cluster.set(0, "k", "v")
         self.assertIsNotNone(cluster.rounds_until_all_know("k", "v", limit=60))
 
+    def test_a_lost_request_gets_no_reply(self) -> None:
+        # Regression for #199: the peer answered a request it never received.
+        class LoseFirst(random.Random):
+            draws = [0.0, 0.9]  # the request is lost; a reply, if one were sent, would arrive
+
+            def random(self) -> float:
+                return self.draws.pop(0)
+
+        cluster = Cluster(2, LoseFirst(), loss=0.5, heartbeats=False)
+        cluster.set(0, "a", "1")
+        cluster.set(1, "b", "2")
+        first, second = cluster.nodes
+        cluster._exchange(first, second, {n.id: dict(n.view) for n in cluster.nodes})
+        self.assertEqual((first.view, second.view), ({"a": (1, "1")}, {"b": (1, "2")}))
+        self.assertEqual(cluster.messages, 1)
+
     def test_each_node_sends_two_messages_per_round(self) -> None:
         cluster = Cluster(100, random.Random(4), heartbeats=False)
         cluster.tick()
@@ -78,6 +94,22 @@ class SpreadTest(unittest.TestCase):
         cluster = Cluster(5, random.Random(5), fanout=4, heartbeats=False)
         for node_id in range(5):
             self.assertNotIn(node_id, cluster._random_peers(node_id))
+
+    def test_knows_empty_value_ignores_nodes_missing_key(self) -> None:
+        cluster = Cluster(10, random.Random(1), heartbeats=False)
+        cluster.nodes[0].view["hb:0"] = (1, "")
+        self.assertEqual(cluster.knows("hb:0", ""), 1)
+        rounds = cluster.rounds_until_all_know("hb:0", "")
+        self.assertIsNotNone(rounds)
+        self.assertGreater(rounds, 0)
+        self.assertEqual(cluster.knows("hb:0", ""), 10)
+
+    def test_knows_respects_liveness_and_missing_non_empty_values(self) -> None:
+        cluster = Cluster(4, random.Random(1), heartbeats=False)
+        cluster.nodes[0].view["hb:0"] = (1, "")
+        cluster.nodes[0].alive = False
+        self.assertEqual(cluster.knows("hb:0", ""), 0)
+        self.assertEqual(cluster.knows("hb:0", "alive"), 0)
 
 
 class FailureDetectionTest(unittest.TestCase):
@@ -110,6 +142,27 @@ class FailureDetectionTest(unittest.TestCase):
                        {"size": 5, "timeout": 0}):
             with self.assertRaises(ValueError):
                 Cluster(rng=random.Random(1), **kwargs)
+
+
+class ClusterInputTest(unittest.TestCase):
+    def test_integer_options_reject_floats_and_booleans(self) -> None:
+        for name in ("size", "fanout", "timeout"):
+            for value in (1.5, True, 2.0):
+                with self.subTest(name=name, value=value):
+                    options = {"size": 5, "fanout": 1, "timeout": 5, name: value}
+                    with self.assertRaisesRegex(ValueError, name):
+                        Cluster(rng=random.Random(1), **options)
+
+    def test_a_key_with_the_heartbeat_prefix_is_refused_before_it_is_stored(self) -> None:
+        cluster = Cluster(5, random.Random(1))
+        with self.assertRaisesRegex(ValueError, "hb:"):
+            cluster.set(0, "hb:web-1", "up")
+        self.assertEqual(cluster.nodes[0].view, {})
+        cluster.set(0, "web-1", "up")  # ordinary keys and heartbeats still work together
+        for _ in range(10):
+            cluster.tick()
+        self.assertTrue(all(node.view["web-1"] == (1, "up") for node in cluster.nodes))
+        self.assertEqual(cluster.suspects(0), set())
 
 
 if __name__ == "__main__":

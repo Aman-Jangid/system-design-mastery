@@ -24,15 +24,16 @@ A **CDN** (content delivery network) runs caches, called **edges**, in many citi
 
 All in [cdn.py](cdn.py):
 
-- [`normalized_key`](cdn.py#L38-L60): strip tracking parameters, sort the rest by name (a repeated parameter keeps its values in the order sent, since `?sort=price&sort=date` may be a different page), lowercase the scheme and host, drop a default port (`:443` on https, `:80` on http), and rebuild. The path keeps its case: `/A` and `/a` can be different pages. `raw_key` is the naive version, kept so the demo can compare them.
-- [`Origin.fetch`](cdn.py#L73-L80): a matching `If-None-Match` gets a 304 and costs no body bytes ([line 78](cdn.py#L78)).
-- [`Edge.get`](cdn.py#L99-L117): the four outcomes in order: fresh HIT, STALE within the stale-while-revalidate window ([line 107](cdn.py#L107)), REVALIDATED (a 304) or MISS.
-- [`_refresh`](cdn.py#L119-L123): the conditional request ([line 121](cdn.py#L121)). Turn off `use_etags` and every refresh downloads the whole page again.
+- [`normalized_key`](cdn.py#L43-L67): strip tracking parameters, sort the rest by name (a repeated parameter keeps its values in the order sent, since `?sort=price&sort=date` may be a different page), lowercase the scheme and host, drop a default port (`:443` on https, `:80` on http), and rebuild. Non-UTF-8 query bytes stay distinct: `?q=caf%E9` and `?q=caf%E8` can be different searches. The path keeps its case: `/A` and `/a` can be different pages. `raw_key` is the naive version, kept so the demo can compare them.
+- [`Origin.fetch`](cdn.py#L80-L87): a matching `If-None-Match` gets a 304 and costs no body bytes ([line 85](cdn.py#L85)).
+- [`Edge.get`](cdn.py#L106-L124): the four outcomes in order: fresh HIT, STALE within the stale-while-revalidate window ([line 114](cdn.py#L114)), REVALIDATED (a 304) or MISS.
+- [`_refresh`](cdn.py#L126-L130): the conditional request ([line 128](cdn.py#L128)). Turn off `use_etags` and every refresh downloads the whole page again.
 
 ## Run it
 
 ```bash
 python demo.py
+python demo.py --seed 7    # a different random run
 python -m unittest
 ```
 

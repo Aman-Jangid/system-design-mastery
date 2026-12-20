@@ -47,6 +47,9 @@ class Node:
 class Cluster:
     def __init__(self, size: int, rng: random.Random, fanout: int = 1, loss: float = 0.0,
                  timeout: int = 5, heartbeats: bool = True) -> None:
+        for name, value in (("size", size), ("fanout", fanout), ("timeout", timeout)):
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(f"{name} must be a whole number, got {value!r}")
         if size < 2 or not 1 <= fanout < size or not 0 <= loss < 1 or timeout < 1:
             raise ValueError("need size >= 2, 1 <= fanout < size, 0 <= loss < 1, timeout >= 1")
         self.nodes = [Node(i) for i in range(size)]
@@ -60,18 +63,21 @@ class Cluster:
 
     def set(self, node_id: int, key: str, value: str) -> None:
         """A node learns something new: store it with a version higher than any it has seen."""
+        if key.startswith("hb:"):  # merge reads every such key as a heartbeat with a node id
+            raise ValueError(f"key {key!r} uses the prefix 'hb:', which is kept for heartbeats")
         node = self.nodes[node_id]
         node.view[key] = (node.view.get(key, (0, ""))[0] + 1, value)
 
     def _exchange(self, sender: Node, receiver: Node,
                   start: dict[int, dict[str, tuple[int, str]]]) -> None:
         # Push-pull: each side sends its view, so news travels in both directions at once.
-        # Each direction is a separate message that may be lost. Views are taken from the
-        # START of the round: news learned this round can't hop onward until the next one.
+        # Views are taken from the START of the round: news learned this round can't hop
+        # onward until the next one.
         for source, target in ((sender, receiver), (receiver, sender)):
             self.messages += 1
-            if self._rng.random() >= self.loss:
-                target.merge(start[source.id], self.round)
+            if self._rng.random() < self.loss:
+                return  # lost. If it was the request, the peer never knew to send a reply.
+            target.merge(start[source.id], self.round)
 
     def tick(self) -> None:
         self.round += 1
@@ -96,7 +102,7 @@ class Cluster:
 
     def knows(self, key: str, value: str) -> int:
         """How many live nodes hold `key` = `value`."""
-        return sum(1 for n in self.nodes if n.alive and n.view.get(key, (0, ""))[1] == value)
+        return sum(1 for n in self.nodes if n.alive and key in n.view and n.view[key][1] == value)
 
     def rounds_until_all_know(self, key: str, value: str, limit: int = 100) -> int | None:
         target = sum(1 for n in self.nodes if n.alive)

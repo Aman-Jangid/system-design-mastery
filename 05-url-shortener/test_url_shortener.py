@@ -26,6 +26,13 @@ class Base62Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_base62("ab-c")
 
+    def test_encode_rejects_non_integers(self) -> None:
+        for number in (2.5, 0.0, float("nan"), float("inf"), True, False, "2"):
+            with self.subTest(number=number):
+                with self.assertRaises(ValueError) as caught:
+                    encode_base62(number)
+                self.assertIn(repr(number), str(caught.exception))
+
     def test_empty_base62_code_raises(self) -> None:
         with self.assertRaisesRegex(ValueError, "cannot be empty"):
             decode_base62("")
@@ -43,16 +50,30 @@ class ShortenerTest(unittest.TestCase):
 
     def test_non_http_urls_are_refused(self) -> None:
         shortener = URLShortener(SequentialCodes())
-        for url in ("javascript:alert(1)", "data:text/html,hi", "ftp://x", ""):
+        for url in ("javascript:alert(1)", "data:text/html,hi", "ftp://x", "",
+                    "https://", "http://:80/a", "http://[::1/a"):
             with self.subTest(url=url):
                 with self.assertRaises(ValueError):
                     shortener.shorten(url)
+
+    def test_scheme_case_does_not_matter_and_the_url_is_kept_as_given(self) -> None:
+        shortener = URLShortener(SequentialCodes())
+        for url in ("HTTPS://example.com/a", "Http://Example.com/B"):
+            with self.subTest(url=url):
+                self.assertEqual(shortener.resolve(shortener.shorten(url)), url)
 
     def test_sequential_codes_count_up_and_never_repeat(self) -> None:
         shortener = URLShortener(SequentialCodes())
         codes = [shortener.shorten(f"https://e.com/{n}") for n in range(200)]
         self.assertEqual(codes[:3], ["1", "2", "3"])
         self.assertEqual(len(set(codes)), 200)
+
+    def test_random_codes_reject_invalid_length_at_construction(self) -> None:
+        for length in (2.5, 2.0, float("nan"), float("inf"), True, False, "2", 0, -1):
+            with self.subTest(length=length):
+                with self.assertRaises(ValueError) as caught:
+                    RandomCodes(length, random.Random(1))
+                self.assertIn(repr(length), str(caught.exception))
 
     def test_random_codes_have_fixed_length_and_never_repeat(self) -> None:
         shortener = URLShortener(RandomCodes(7, random.Random(3)))

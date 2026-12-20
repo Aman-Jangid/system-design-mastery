@@ -24,11 +24,13 @@ Ordinary database indexes are good at one-dimensional things: numbers, strings, 
 
 All in [geohash.py](geohash.py):
 
-- [`encode`](geohash\.py#L30-L50): the halving loop. Bits alternate longitude, latitude, longitude, ..., and every 5 bits become one base32 character. A test checks the widely used reference value `u4pruydqqvj` for (57.64911, 10.40744).
-- [`bounds`](geohash\.py#L53-L71): the reverse, from geohash to its rectangle.
-- [`neighbours`](geohash\.py#L74-L87): steps one cell-width from the centre in all 8 directions and re-encodes. It wraps around the date line and skips steps past a pole.
-- [`haversine_km`](geohash\.py#L90-L95): the real distance along the Earth's surface, used to filter candidates exactly.
-- [`GeoIndex.nearby`](geohash\.py#L109-L117): cell plus neighbours, then the exact filter. `include_neighbours=False` exists to demonstrate the bug.
+- [`encode`](geohash.py#L35-L54): the halving loop. Bits alternate longitude, latitude, longitude, ..., and every 5 bits become one base32 character. A test checks the widely used reference value `u4pruydqqvj` for (57.64911, 10.40744).
+- [`bounds`](geohash.py#L57-L75): the reverse, from geohash to its rectangle.
+- [`neighbours`](geohash.py#L78-L91): steps one cell-width from the centre in all 8 directions and re-encodes. It wraps around the date line and skips steps past a pole.
+- [`haversine_km`](geohash.py#L94-L99): the real distance along the Earth's surface, used to filter candidates exactly.
+- [`GeoIndex.add`](geohash.py#L110-L116) keeps one location per name. A second dictionary maps each name to its cell so moving a driver never requires searching all the cells.
+- [`GeoIndex.remove`](geohash.py#L118-L123) drops a place and deletes its cell if empty. An unknown name raises `KeyError`.
+- [`GeoIndex.nearby`](geohash.py#L125-L135) searches the cell and its neighbours, then checks the exact distance. `include_neighbours=False` exists to demonstrate the bug.
 
 ## Run it
 

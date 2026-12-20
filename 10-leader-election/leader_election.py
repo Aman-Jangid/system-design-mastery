@@ -22,6 +22,7 @@ This chapter covers only the election. Replicating data through the leader is ch
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
 from enum import Enum
@@ -46,10 +47,11 @@ class Node:
 class Cluster:
     def __init__(self, size: int, rng: random.Random,
                  timeout_ms: tuple[float, float] = (150, 300), heartbeat_ms: float = 50) -> None:
-        if size < 1:
+        if isinstance(size, bool) or not isinstance(size, int) or size < 1:
             raise ValueError(f"size must be >= 1, got {size}")
-        if not 0 < timeout_ms[0] <= timeout_ms[1] or heartbeat_ms >= timeout_ms[0]:
-            raise ValueError("need 0 < timeout_min <= timeout_max and heartbeat < timeout_min")
+        if (not all(math.isfinite(t) for t in (*timeout_ms, heartbeat_ms))
+            or not 0 < heartbeat_ms < timeout_ms[0] <= timeout_ms[1]):
+            raise ValueError("need finite times with 0 < heartbeat < timeout_min <= timeout_max")
         self.nodes = [Node(i) for i in range(size)]
         self.now = 0.0
         self._rng = rng
@@ -78,6 +80,14 @@ class Cluster:
 
     def _reachable(self, a: Node, b: Node) -> bool:
         return a.alive and b.alive and self._group[a.id] == self._group[b.id]
+
+    def restart(self, node_id: int) -> None:
+        """Bring a crashed node back. It keeps its term and vote, which Raft stores on disk: a
+        node that forgot its vote could vote twice in one term and elect two leaders."""
+        node = self.nodes[node_id]
+        node.alive = True
+        node.role = Role.FOLLOWER  # whatever it was before the crash, it must ask again
+        self._reset_timer(node)  # the old deadline has passed: it would unseat a healthy leader
 
     # ---- the protocol ----
 
@@ -125,10 +135,14 @@ class Cluster:
         self._send_heartbeats(node)  # announce at once, before anyone else times out
 
     def tick(self, step_ms: float = 10) -> None:
+        if isinstance(step_ms, bool) or not math.isfinite(step_ms) or step_ms < 0:
+            raise ValueError("step_ms must be finite and >= 0")
         self.now += step_ms
         if self.now >= self._next_heartbeat:
-            for leader in [n for n in self.nodes if n.alive and n.role is Role.LEADER]:
-                self._send_heartbeats(leader)
+            for leader in self.nodes:
+                # An earlier heartbeat in this tick may already have demoted this node.
+                if leader.alive and leader.role is Role.LEADER:
+                    self._send_heartbeats(leader)
             self._next_heartbeat = self.now + self._heartbeat_ms
         # Everyone whose timer ran out becomes a candidate *at the same moment*, before any
         # votes are counted. That's what lets identical timeouts cause split votes.

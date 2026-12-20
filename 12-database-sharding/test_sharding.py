@@ -32,6 +32,20 @@ class RangePartitionerTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 RangePartitioner(bad)
 
+    def test_changing_the_callers_list_afterwards_does_not_change_the_partitioner(self) -> None:
+        boundaries = ["b", "m"]
+        ranges = RangePartitioner(boundaries)
+        boundaries.clear()
+        self.assertEqual(ranges.boundaries, ["b", "m"])
+        self.assertEqual(ranges.shard_for("z"), ranges.shard_count - 1)
+        table = ShardedTable(ranges, "id")
+        self.assertEqual(table.insert("1", {"id": "z"}), 2)
+
+    def test_a_reversed_range_asks_no_shard(self) -> None:
+        # "d" and "c" both fall in shard 1, so this used to return [1].
+        for low, high in (("n", "a"), ("d", "c")):
+            self.assertEqual(self.ranges.shards_for_range(low, high), [])
+
 
 class HashPartitionerTest(unittest.TestCase):
     def test_increasing_keys_spread_evenly(self) -> None:
@@ -48,6 +62,14 @@ class HashPartitionerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             HashPartitioner(0)
 
+    def test_shard_count_must_be_a_whole_number_of_at_least_one(self) -> None:
+        for bad in (2.5, True, float("nan"), -1):
+            with self.subTest(shard_count=bad), self.assertRaises(ValueError):
+                HashPartitioner(bad)
+
+    def test_a_reversed_range_asks_no_shard(self) -> None:
+        self.assertEqual(HashPartitioner(4).shards_for_range("b", "a"), [])
+
 
 class ShardedTableTest(unittest.TestCase):
     def test_reusing_the_input_row_does_not_change_its_shard_key(self) -> None:
@@ -60,6 +82,28 @@ class ShardedTableTest(unittest.TestCase):
         changed, _ = table.find_by_shard_key("zed")
         self.assertEqual(original, [{"user": "alice", "plan": "free"}])
         self.assertEqual(changed, [])
+
+    def edit_a_result(self, query: str, *args: str) -> ShardedTable:
+        """Inserts one row, runs `query`, and edits the shard key of the row it returned."""
+        table = ShardedTable(HashPartitioner(4), "user")
+        table.insert("order-1", {"user": "ada"})
+        rows, _ = getattr(table, query)(*args)
+        rows[0]["user"] = "bob"
+        return table
+
+    def assert_unchanged(self, table: ShardedTable) -> None:
+        self.assertEqual(table.find_by_shard_key("ada"), ([{"user": "ada"}], 1))
+        self.assertEqual(table.find_by_shard_key("bob"), ([], 1))
+        self.assertEqual(table.find_by_other_column("user", "bob"), ([], 4))
+
+    def test_editing_a_shard_key_lookup_result_does_not_change_the_table(self) -> None:
+        self.assert_unchanged(self.edit_a_result("find_by_shard_key", "ada"))
+
+    def test_editing_a_range_query_result_does_not_change_the_table(self) -> None:
+        self.assert_unchanged(self.edit_a_result("find_shard_key_range", "a", "b"))
+
+    def test_editing_an_other_column_result_does_not_change_the_table(self) -> None:
+        self.assert_unchanged(self.edit_a_result("find_by_other_column", "user", "ada"))
 
     def build(self, partitioner: object, shard_key: str) -> ShardedTable:
         table = ShardedTable(partitioner, shard_key)
@@ -83,6 +127,11 @@ class ShardedTableTest(unittest.TestCase):
         rows_h, asked_h = by_hash.find_shard_key_range(key(10), key(19))
         self.assertEqual(sorted(r["id"] for r in rows_r), sorted(r["id"] for r in rows_h))
         self.assertEqual((len(rows_r), asked_r, asked_h), (10, 1, 2))
+
+    def test_a_reversed_range_query_finds_nothing_and_asks_no_shard(self) -> None:
+        for partitioner in (RangePartitioner([key(100)]), HashPartitioner(2)):
+            table = self.build(partitioner, "id")
+            self.assertEqual(table.find_shard_key_range(key(19), key(10)), ([], 0))
 
     def test_other_columns_must_ask_every_shard(self) -> None:
         table = self.build(HashPartitioner(3), "id")

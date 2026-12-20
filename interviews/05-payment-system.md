@@ -45,6 +45,9 @@ Card calls go through a queue with at-least-once delivery. A crashed worker's me
 **The ledger.** ([chapter 14](../14-event-sourcing/))
 Store payments as an event-sourced ledger: append-only, never updated. The balance and status are projections, and every change has a record of why. Use optimistic concurrency per order: in the chapter 14 demo, two servers acting on the same version overdrew an account without the check, and with it the second decision was refused.
 
+**Rules that span several rows.** ([chapter 28](../28-transactions-and-isolation/))
+"A customer's two accounts together can't go below zero" is checked by reading both and writing one. Putting that in a transaction isn't enough: at read committed or snapshot isolation, two payments can both pass the check. In the chapter 28 demo, that pattern went wrong in 18 of the 20 orders two transactions can run in, at both levels, and in none at serializable. Use serializable with a retry loop, or lock the rows you read. Keep the card provider's call outside the transaction, since a rollback can't undo a charge.
+
 **The ledger database must not lose a confirmed payment.** ([chapter 19](../19-database-replication/))
 Replicate the ledger, and choose the mode on purpose. In the chapter 19 demo, the primary crashed and a replica was promoted: asynchronous replication lost 3 writes the client had already been told were saved. Semi-synchronous lost 0, until the one replica that had acknowledged them died too, and then it lost 27. Fully synchronous lost 0 but averaged 243 ms per write instead of 13. At 116 payments a second, the extra milliseconds of semi-sync are easy to justify, and the 27-write case is the argument for letting more than one replica acknowledge.
 
